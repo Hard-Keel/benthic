@@ -20,10 +20,14 @@ import { parseScope, runMap, SCOPE_FILE } from "./map-run.ts";
 import { checkProof, parseTarget, proofRecord, publicLookup } from "./map-web.ts";
 import { inventoryCounts, type InventoryItem } from "./inventory.ts";
 import { ctDomain, hostsText, lookupCt, type CtFetch } from "./map-ct.ts";
-import { buildPayload, diffRuns, sendPayload, type Payload, type RunFacts } from "./share.ts";
+import { buildPayload, diffRuns, sendPayload, type ErrorKind, type Payload, type RunFacts } from "./share.ts";
+import { LOCATION, PROFILE, PROJECT, PROVIDERS, REGION, runCloud, SUBSCRIPTION, type CloudRunner, type CloudScope, type Provider } from "./map-cloud.ts";
+import { rank, toFinding } from "./map-rank.ts";
+import { buildMapReport, mapHtml, mapText } from "./map-report.ts";
+import { buildMapSarif } from "./map-sarif.ts";
 import { folderKey, INDUSTRIES, loadSettings, saveSettings, settingsPath, sharingState, showNoticeIfNeeded, SIZES, type FolderState, type Industry, type SharingReason, type Settings, type Size } from "./share-config.ts";
 
-export const VERSION = "0.4.0";
+export const VERSION = "0.5.0";
 const APP_URL = "https://github.com/apps/hard-keel-quantum-scan";
 
 const HELP = `Hard Keel Quantum Scan ${VERSION}
@@ -36,7 +40,11 @@ migration report.
 Usage:
   quantum-scan [folder] [options]   Scan code and infrastructure config
   quantum-scan map [options]        Security map: code, websites, your network and
-                                    equipment, and this machine, asking before each area
+                                    equipment, this machine and cloud accounts, asking
+                                    before each area
+  quantum-scan cloud --provider <aws|azure|gcp>
+                                    Live cloud accounts: key service keys, certificates
+                                    and TLS policies, read-only, with your own sign-in
   quantum-scan prove <domain>       Show the DNS record that proves a domain is yours
   quantum-scan hosts <domain>       List hostnames under a domain from public certificate
                                     logs, to check with map (--all, --json)
@@ -62,6 +70,18 @@ Map options:
   --scope <file>               Use saved answers (quantum-scan.scope.json) instead of asking
   --out <folder>               Where to write the map (default: quantum-scan-map)
   --fail-on broken             Exit with 1 when anything is broken now
+
+Cloud options:
+  --provider <list>            aws, azure, gcp, or several separated by commas
+  --profile <name>             AWS profile to use (default: the AWS CLI's default)
+  --region <list>              AWS regions (default: every region turned on for the account)
+  --subscription <list>        Azure subscriptions (default: the one az has selected)
+  --project <list>             Google Cloud projects (default: the one gcloud has selected)
+  --location <list>            Google Cloud KMS locations (default: all)
+  --format, --output, --cbom, --report work as for a folder scan. --html <file> writes
+  the branded report. --fail-on broken exits with 1 when anything is broken now.
+  Uses the aws, az or gcloud command-line tool already signed in on this machine. Every
+  call only lists or reads settings; nothing is changed, and credentials never leave it.
 
 Config:
   quantum-scan config show                Current settings
@@ -302,8 +322,98 @@ export async function hostsCommand(args: string[], s: Settings, fetchFn?: CtFetc
   return 0;
 }
 
+const csv = (v: string | undefined, re: RegExp) => (v ?? "").split(",").map((x) => x.trim()).filter((x) => re.test(x));
+
+/** The scope a `cloud` run asked for, or what's wrong with the options. */
+export function cloudScopeFromArgs(opts: Record<string, string | true>): { scope: CloudScope; providers: Provider[] } | { error: string } {
+  const str = (k: string) => (typeof opts[k] === "string" ? (opts[k] as string) : undefined);
+  const asked = (str("provider") ?? "").split(",").map((p) => p.trim().toLowerCase()).filter(Boolean);
+  const bad = asked.filter((p) => !(PROVIDERS as readonly string[]).includes(p));
+  if (!asked.length || bad.length) return { error: `${bad.length ? `Unknown provider ${bad.join(", ")}. ` : ""}Name one or more with --provider: aws, azure or gcp. For example: quantum-scan cloud --provider aws` };
+  const providers = [...new Set(asked)] as Provider[];
+  const scope: CloudScope = {};
+  for (const [flag, re] of [["profile", PROFILE], ["region", REGION], ["subscription", SUBSCRIPTION], ["project", PROJECT], ["location", LOCATION]] as const) {
+    const v = str(flag);
+    if (v !== undefined && v.split(",").some((x) => x.trim() && !re.test(x.trim()))) return { error: `--${flag} "${v}" doesn't look right.` };
+  }
+  if (providers.includes("aws")) scope.aws = { ...(str("profile") ? { profile: str("profile") } : {}), ...(csv(str("region"), REGION).length ? { regions: csv(str("region"), REGION) } : {}) };
+  if (providers.includes("azure")) scope.azure = csv(str("subscription"), SUBSCRIPTION).length ? { subscriptions: csv(str("subscription"), SUBSCRIPTION) } : {};
+  if (providers.includes("gcp")) scope.gcp = { ...(csv(str("project"), PROJECT).length ? { projects: csv(str("project"), PROJECT) } : {}), ...(csv(str("location"), LOCATION).length ? { locations: csv(str("location"), LOCATION) } : {}) };
+  return { scope, providers };
+}
+
+const CLOUD_COVERAGE = "This report lists what the scanner read from the cloud accounts named above: keys in the provider's key service, certificates and certificate authorities, TLS settings on load balancers, CDNs, APIs, apps and file transfer servers, and whether databases, caches, storage and file systems require encryption. It does not read the data itself, your code or your servers. Run quantum-scan on your code and quantum-scan map for websites, networks and machines.";
+
+/** Live cloud accounts, read-only. Returns its exit code and the counts the anonymized summary may use. */
+export async function cloudCommand(argv: string[], runner?: CloudRunner): Promise<{ code: number; facts?: RunFacts; stateKey?: string; state?: FolderState }> {
+  const { opts } = parseArgs(argv);
+  if (opts.help) {
+    process.stdout.write(HELP);
+    return { code: 0 };
+  }
+  const str = (k: string) => (typeof opts[k] === "string" ? (opts[k] as string) : undefined);
+  const parsed = cloudScopeFromArgs(opts);
+  if ("error" in parsed) {
+    console.error(parsed.error);
+    return { code: 2 };
+  }
+  const format = str("format") ?? "text";
+  if (!["text", "json", "sarif", "cyclonedx", "cbom"].includes(format)) {
+    console.error(`Unknown --format "${format}". Use text, json, sarif or cyclonedx.`);
+    return { code: 2 };
+  }
+  const log = new ActivityLog();
+  const names = parsed.providers.map((p) => ({ aws: "AWS", azure: "Azure", gcp: "Google Cloud" })[p]);
+  process.stderr.write(`Reading ${names.join(", ")} settings, read-only. This can take a few minutes.\n`);
+  const cloud = await runCloud(parsed.scope, log, { runner });
+  const ranked = rank(cloud.result.findings);
+  const report = buildMapReport([cloud.result], ranked, VERSION, new Date(), [], { cloudKeys: [], people: null });
+  const findings = ranked.map(toFinding);
+  const name = str("name") ?? "cloud accounts";
+  const cbom = () => JSON.stringify(buildCbom(findings, { repo: name, toolVersion: VERSION }, cloud.inventory), null, 2);
+  if (str("cbom")) writeFileSync(str("cbom")!, cbom() + "\n");
+  if (str("report")) writeFileSync(str("report")!, migrationReportMarkdown(name, findings, new Date().toISOString().slice(0, 10), report.score, CLOUD_COVERAGE) + "\n");
+  if (str("html")) writeFileSync(str("html")!, mapHtml(report, log.entries));
+
+  let body: string;
+  if (format === "json") body = JSON.stringify({ ...report, accounts: cloud.notes, inventory: cloud.inventory }, null, 2);
+  else if (format === "sarif") body = JSON.stringify(buildMapSarif(ranked, VERSION), null, 2);
+  else if (format === "cyclonedx" || format === "cbom") body = cbom();
+  else {
+    const text = mapText(report).replace("Hard Keel Quantum Scan · encryption map", "Hard Keel Quantum Scan · cloud accounts");
+    const lines = text.split("\n");
+    if (cloud.notes.length) lines.splice(1, 0, "", ...cloud.notes.map((n) => `Checked ${n}`));
+    lines.push("", `Read-only: ${log.entries.length} list, describe, get or show call${log.entries.length === 1 ? "" : "s"}. Nothing was changed.`);
+    lines.push("Key exchange and certificates on each website are also worth a live check: quantum-scan map tests the real handshake.");
+    body = lines.join("\n");
+  }
+  const outPath = str("output");
+  if (outPath) {
+    writeFileSync(outPath, body + "\n");
+    console.log(`${ranked.length} finding${ranked.length === 1 ? "" : "s"}. Wrote ${outPath}.`);
+  } else console.log(body);
+
+  const nothing = !cloud.result.checked.length;
+  const code = nothing ? 2 : str("fail-on") === "broken" && report.counts[1] > 0 ? 1 : 0;
+
+  // Counts for the anonymized summary: rule ids and algorithm names only. Accounts, regions and resource names never leave this function.
+  const rules: Record<string, number> = {};
+  const algorithms: RunFacts["algorithms"] = {};
+  for (const f of ranked) {
+    rules[f.ruleId] = (rules[f.ruleId] ?? 0) + 1;
+    const a = (algorithms[f.algorithm] ??= { count: 0, quantumVulnerable: 0 });
+    a.count++;
+    if (f.risk === "quantum-vulnerable") a.quantumVulnerable++;
+  }
+  const pqc: Record<string, number> = {};
+  for (const st of cloud.result.strengths) pqc[st.algorithm] = (pqc[st.algorithm] ?? 0) + 1;
+  const errors = [...new Set(cloud.result.errors.map((e) => e.kind))] as ErrorKind[];
+  const facts: RunFacts = { command: "map", areas: ["cloud"], rules, algorithms, quantumSafe: pqc, fixed: {}, ignored: {}, replacements: {}, errors };
+  return { code, facts, stateKey: `cloud:${parsed.providers.join(",")}`, state: { rules, pqc } };
+}
+
 /** Entry point: subcommands, the first-run notice and the anonymized summary. */
-export async function run(argv: string[], deps: { send?: Sender; interactive?: boolean } = {}): Promise<number> {
+export async function run(argv: string[], deps: { send?: Sender; interactive?: boolean; cloudRunner?: CloudRunner } = {}): Promise<number> {
   const send = deps.send ?? ((p: Payload) => sendPayload(p));
   const s = loadSettings();
   const [cmd, ...rest] = argv;
@@ -313,6 +423,11 @@ export async function run(argv: string[], deps: { send?: Sender; interactive?: b
 
   const offline = argv.includes("--offline");
   const sharing = sharingState(s, { offline });
+  if (cmd === "cloud") {
+    const out = await cloudCommand(rest, deps.cloudRunner);
+    await finishRun(out.facts, out.stateKey, out.state, s, sharing, send);
+    return out.code;
+  }
   if (cmd === "map") {
     const { opts } = parseArgs(rest);
     const str = (k: string) => (typeof opts[k] === "string" ? (opts[k] as string) : undefined);

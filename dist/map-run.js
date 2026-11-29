@@ -14,6 +14,7 @@ import { fromCodeFinding, rank, toFinding } from "./map-rank.js";
 import { buildMapReport, mapHtml, mapText } from "./map-report.js";
 import { emptyResult } from "./map-types.js";
 import { cloudKeyAdvice } from "./map-cloud-keys.js";
+import { parseCloudScope, PROVIDERS, runCloud } from "./map-cloud.js";
 import { isPrivateRange, machineRanges, parseRange, realNetIO, runNetwork, suggestedRanges } from "./map-network.js";
 import { askPeople, parseAnswers, QUESTIONS, scorePeople } from "./map-people.js";
 import { proofRecord, runWeb } from "./map-web.js";
@@ -45,9 +46,15 @@ export function parseScope(text) {
         const n = v.areas.network;
         s.areas.network = { ranges: strings(n.ranges).slice(0, 16), routed: strings(n.routed).slice(0, 16), exclude: strings(n.exclude).slice(0, 256) };
     }
+    if (v.areas.cloud !== undefined) {
+        const c = parseCloudScope(v.areas.cloud);
+        if ("error" in c)
+            return { error: c.error };
+        s.areas.cloud = c;
+    }
     if (v.people?.answers)
         s.people = { answers: parseAnswers(v.people.answers) };
-    const known = new Set(["code", "web", "host", "network"]);
+    const known = new Set(["code", "web", "host", "network", "cloud"]);
     const unknown = Object.keys(v.areas).filter((k) => !known.has(k));
     if (unknown.length)
         return { error: `this version can't check: ${unknown.join(", ")}` };
@@ -114,6 +121,15 @@ export async function askScope(p, cwd, write, netIO = realNetIO) {
     write("\n" + cardText(CARDS.host, []) + "\n");
     if (yes(await p.ask("Check this machine? (y/N) ")))
         scope.areas.host = {};
+    write("\n");
+    const rawCloud = await p.ask("Cloud accounts: which to check (aws, azure, gcp), separated by spaces, using the sign-in already on this machine, or press Enter to skip:\n> ");
+    const providers = [...new Set(rawCloud.toLowerCase().split(/[\s,]+/).filter((x) => PROVIDERS.includes(x)))];
+    if (providers.length) {
+        const names = providers.map((x) => ({ aws: "AWS", azure: "Azure", gcp: "Google Cloud" })[x]);
+        write("\n" + cardText(CARDS.cloud, names) + "\n");
+        if (yes(await p.ask("Check these cloud accounts? (y/N) ")))
+            scope.areas.cloud = Object.fromEntries(providers.map((x) => [x, {}]));
+    }
     return scope;
 }
 /** Optional, asked once: lets the anonymized counts be grouped by industry and size. */
@@ -247,6 +263,14 @@ export async function runMap(o) {
         results.push(await runNetwork(scope.areas.network, log, o.network));
     if (scope.areas.host)
         results.push(runHost(log, o.hostIO));
+    if (scope.areas.cloud) {
+        write("\nReading cloud account settings, read-only. This can take a few minutes.\n");
+        const c = await runCloud(scope.areas.cloud, log, o.cloud);
+        for (const n of c.notes)
+            write(`  Checked ${n}\n`);
+        results.push(c.result);
+        inventory.push(...c.inventory);
+    }
     // Known leftovers the person accepted in .quantum-scan-ignore (websites and this machine; code was handled per folder).
     const ignorePath = join(o.cwd, IGNORE_FILE);
     const entries = existsSync(ignorePath) ? parseIgnore(readFileSync(ignorePath, "utf8")) : [];

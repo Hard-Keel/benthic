@@ -1,6 +1,6 @@
 # Hard Keel Quantum Scan
 
-A free post-quantum readiness scanner. It finds encryption that quantum computers will break (RSA, elliptic curve and Diffie-Hellman), weak encryption, exposed infrastructure settings, and leaked keys or passwords in your code and infrastructure config, and with `map`, on your own websites, network equipment and the machine you run it on.
+A free post-quantum readiness scanner. It finds encryption that quantum computers will break (RSA, elliptic curve and Diffie-Hellman), weak encryption, exposed infrastructure settings, and leaked keys or passwords in your code and infrastructure config, and with `map` and `cloud`, on your own websites, network equipment, cloud accounts and the machine you run it on.
 
 It grades readiness from A+ to F and writes an encryption inventory (a CycloneDX cryptography bill of materials, or CBOM), SARIF for code scanning, and a plan for moving to post-quantum (PQC) methods on NIST's timeline. Use it from the command line or as a GitHub Action.
 
@@ -65,7 +65,7 @@ Put the grade on your README with `--badge quantum-readiness.svg`, or install Ha
 - **Weak TLS in config:** old TLS versions and weak cipher suites in nginx, Apache, HAProxy, load balancer and CDN settings.
 - **Leaked keys and passwords:** private keys, cloud and API tokens, passwords in connection strings, Terraform, CloudFormation, Dockerfiles and Kubernetes Secrets. They are masked in all output.
 
-It reads Python, JavaScript and TypeScript, Go, Java, plus Rust, C#, PHP, Ruby, Swift and C or C++ with OpenSSL through community rules, and Terraform and OpenTofu, CloudFormation, Kubernetes manifests, Dockerfiles, and nginx, Apache and HAProxy configs. A plain scan looks at files only. To check live websites and this machine too, use `quantum-scan map`.
+It reads Python, JavaScript and TypeScript, Go, Java, plus Rust, C#, PHP, Ruby, Swift and C or C++ with OpenSSL through community rules, and Terraform and OpenTofu, CloudFormation, Kubernetes manifests, Dockerfiles, and nginx, Apache and HAProxy configs. A plain scan looks at files only. To check live websites and this machine too, use `quantum-scan map`. To check your AWS, Azure or Google Cloud account, use `quantum-scan cloud`.
 
 ## Encryption map
 
@@ -102,6 +102,101 @@ Two more parts of the report aren't scans:
 Results get the same readiness grade as a code scan, and are ranked by when to act: broken now, at risk from data recorded now and read later, long-lived signatures, then the rest. Each finding is also rated high, medium or low: internet-facing systems and keys that must stay trusted for years come first, short-lived signatures inside your own systems last. The map is written to `quantum-scan-map/` as `map.html` (a report you can open in any browser and save as a PDF), `map.json`, a CycloneDX CBOM (`map.cbom.json`), the findings as SARIF (`map.sarif.json`, for security tools that read SARIF; code findings point at their file and line) and `activity.log`, which lists every connection and every file read, with the time and the reason. Nothing leaves your machine except the summary below.
 
 For pipelines, save your answers to `quantum-scan.scope.json` when asked, then run `quantum-scan map --scope quantum-scan.scope.json`. It checks only what the file lists. Add `--fail-on broken` to fail the build when anything is broken now.
+
+## Cloud accounts
+
+```sh
+npx @hardkeel/quantum-scan cloud --provider aws
+```
+
+Reads the encryption settings of your AWS, Azure or Google Cloud account through the provider's own command line tool (`aws`, `az` or `gcloud`) and the sign-in already on your machine, including profiles and single sign-on. It makes only list, describe, get and show calls, from a fixed list built into the tool. It never creates, changes or deletes anything, never uses a key, never reads secrets or private keys, and never asks for, stores or sends credentials.
+
+- **AWS:** KMS keys (RSA and elliptic-curve signing and encryption keys, ML-DSA keys), ACM and uploaded IAM certificates (key type, size, expired certificates still in use), and Private CA certificate authorities (including ML-DSA). TLS on Application, Network and Classic Load Balancers (old TLS versions, weak ciphers, plain HTTP with no redirect, and whether key exchange is post-quantum with `ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09`), API Gateway custom domains and REST APIs (including the post-quantum `SecurityPolicy_TLS13_1_2_PQ_2025_09`), CloudFront (minimum TLS, plain HTTP to viewers or origins), OpenSearch domains and Transfer Family SFTP and FTP servers (SSH algorithms, and post-quantum key exchange with `TransferSecurityPolicy-2025-03`). Encryption in transit and at rest for ElastiCache, RDS, Aurora, Redshift, EFS and MSK, RDS certificate authorities that have expired or expire soon, default EBS encryption, SSH key pair types, and S3 buckets that accept requests without TLS. CloudFront already offers hybrid ML-KEM to browsers, so that's listed as a strength.
+- **Azure:** Key Vault keys and certificates in every vault you can read, storage accounts that accept plain HTTP, App Service and Functions apps (HTTPS only, minimum TLS version, plain FTP for deployments), and Azure Cache for Redis with its unencrypted port open. Settings Azure now enforces itself, like TLS 1.2 on Storage and SQL, aren't reported.
+- **Google Cloud:** Cloud KMS keys in every location and key ring, including post-quantum ML-DSA, SLH-DSA and ML-KEM keys, load balancer SSL policies (including front ends left on Google's default policy, which accepts TLS 1.0), load balancer certificates, and Cloud SQL databases that accept unencrypted connections or whose server certificate authority is expiring.
+
+A full AWS account with every region takes a few minutes, because each region is read separately. Use `--region` to check fewer.
+
+```sh
+quantum-scan cloud --provider aws --profile prod --region us-east-1,us-west-2
+quantum-scan cloud --provider aws,azure,gcp --cbom cloud.cbom.json --report cloud-report.md --html cloud.html
+quantum-scan cloud --provider gcp --project my-project --format sarif --output cloud.sarif.json
+```
+
+| Option | What it does |
+| --- | --- |
+| `--provider aws,azure,gcp` | Which accounts to read. Required |
+| `--profile <name>` | AWS profile. Default: your default profile |
+| `--region <list>` | AWS regions. Default: every region enabled for the account |
+| `--subscription <list>` | Azure subscriptions. Default: the current one |
+| `--project <list>` | Google Cloud projects. Default: the current one |
+| `--location <list>` | Google Cloud KMS locations. Default: all |
+| `--html <file>` | Write the report as HTML, ready to save as a PDF |
+
+`--cbom`, `--report`, `--format`, `--output`, `--fail-on broken` and `--offline` work as they do for a code scan. Results get the same tiers and high, medium and low ratings as `map`. You can also add cloud accounts to `quantum-scan map`, which asks first, or to a scope file:
+
+```json
+"cloud": { "aws": { "profile": "prod", "regions": ["us-east-1"] }, "azure": { "subscriptions": ["..."] }, "gcp": { "projects": ["my-project"] } }
+```
+
+Nothing about your account leaves your machine. The anonymized summary holds only rule ids and algorithm names, never account ids, ARNs, resource names or regions.
+
+### Read-only permissions
+
+AWS: attach this policy to the role or user you sign in with. The AWS-managed `ReadOnlyAccess` policy also covers it. Checking who you're signed in as needs no permission. A KMS key whose key policy doesn't allow IAM access is listed as not checked. Reading an uploaded certificate returns only the public certificate, never its private key.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "QuantumScanReadOnly",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:DescribeRegions",
+        "ec2:GetEbsEncryptionByDefault",
+        "ec2:DescribeKeyPairs",
+        "kms:ListKeys",
+        "kms:ListAliases",
+        "kms:DescribeKey",
+        "acm:ListCertificates",
+        "acm-pca:ListCertificateAuthorities",
+        "iam:ListServerCertificates",
+        "iam:GetServerCertificate",
+        "elasticloadbalancing:DescribeLoadBalancers",
+        "elasticloadbalancing:DescribeListeners",
+        "elasticloadbalancing:DescribeSSLPolicies",
+        "elasticloadbalancing:DescribeLoadBalancerPolicies",
+        "cloudfront:ListDistributions",
+        "apigateway:GET",
+        "es:ListDomainNames",
+        "es:DescribeDomains",
+        "elasticache:DescribeReplicationGroups",
+        "elasticache:DescribeCacheClusters",
+        "rds:DescribeDBInstances",
+        "rds:DescribeDBClusters",
+        "redshift:DescribeClusters",
+        "elasticfilesystem:DescribeFileSystems",
+        "kafka:ListClustersV2",
+        "transfer:ListServers",
+        "transfer:DescribeServer",
+        "transfer:DescribeSecurityPolicy",
+        "s3:ListAllMyBuckets",
+        "s3:GetBucketPolicy"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+`apigateway:GET` covers only reads. API Gateway has no narrower read permission.
+
+Azure: `Reader` on the subscription and `Key Vault Reader` on the vaults (or, for vaults using access policies, Get and List on keys and certificates). Reader can't see app settings or connection strings, and the tool doesn't ask for them.
+
+Google Cloud: `roles/cloudkms.viewer`, `roles/compute.viewer` and `roles/cloudsql.viewer` on the project.
+
+If a permission is missing, that service is listed as not checked and the rest still runs.
 
 ## Leaving out findings you've reviewed
 

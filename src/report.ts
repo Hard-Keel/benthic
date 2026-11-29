@@ -176,7 +176,7 @@ export function migrationPlan(fs: Finding[]): Group[] {
   return groups.sort((a, b) => a.priority - b.priority || b.count - a.count);
 }
 
-export function migrationReportMarkdown(repo: string, fs: Finding[], scannedAt: string, score?: ReadinessScore): string {
+export function migrationReportMarkdown(repo: string, fs: Finding[], scannedAt: string, score?: ReadinessScore, coverage?: string): string {
   const plan = migrationPlan(fs);
   const c = counts(fs);
   const out = [
@@ -195,6 +195,6 @@ export function migrationReportMarkdown(repo: string, fs: Finding[], scannedAt: 
     out.push(`| ${i + 1} | ${esc(g.algorithm)} | ${g.count} | ${files} | ${g.when} | ${esc(g.fix)} |`);
   });
   if (!plan.length) out.push("| | Nothing found | | | | |");
-  out.push("", "This report lists what the scanner found in source code and infrastructure config in the repository. It does not cover compiled dependencies, running services or certificates in use. Hard Keel can assess those separately.");
+  out.push("", coverage ?? "This report lists what the scanner found in source code and infrastructure config in the repository. It does not cover compiled dependencies, running services or certificates in use. Hard Keel can assess those separately.");
   return out.join("\n");
 }

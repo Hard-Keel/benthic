@@ -15,6 +15,7 @@ import { fromCodeFinding, rank, toFinding } from "./map-rank.ts";
 import { buildMapReport, mapHtml, mapText, type MapReport } from "./map-report.ts";
 import { emptyResult, type AreaResult, type MapFinding } from "./map-types.ts";
 import { cloudKeyAdvice, type CloudKeyAdvice } from "./map-cloud-keys.ts";
+import { parseCloudScope, PROVIDERS, runCloud, type CloudOptions, type CloudScope } from "./map-cloud.ts";
 import { isPrivateRange, machineRanges, parseRange, realNetIO, runNetwork, suggestedRanges, type NetIO, type NetworkOptions, type NetworkScope } from "./map-network.ts";
 import { askPeople, parseAnswers, QUESTIONS, scorePeople, type Answer } from "./map-people.ts";
 import { proofRecord, runWeb, type WebOptions } from "./map-web.ts";
@@ -35,6 +36,7 @@ export interface Scope {
     web?: { targets: string[] };
     host?: Record<string, never>;
     network?: NetworkScope;
+    cloud?: CloudScope;
   };
   /** Optional answers to the people and process checklist. Usually kept in the map folder instead. */
   people?: { answers: Record<string, Answer> };
@@ -58,8 +60,13 @@ export function parseScope(text: string): Scope | { error: string } {
     const n = v.areas.network;
     s.areas.network = { ranges: strings(n.ranges).slice(0, 16), routed: strings(n.routed).slice(0, 16), exclude: strings(n.exclude).slice(0, 256) };
   }
+  if (v.areas.cloud !== undefined) {
+    const c = parseCloudScope(v.areas.cloud);
+    if ("error" in c) return { error: c.error };
+    s.areas.cloud = c;
+  }
   if (v.people?.answers) s.people = { answers: parseAnswers(v.people.answers) };
-  const known = new Set(["code", "web", "host", "network"]);
+  const known = new Set(["code", "web", "host", "network", "cloud"]);
   const unknown = Object.keys(v.areas).filter((k) => !known.has(k));
   if (unknown.length) return { error: `this version can't check: ${unknown.join(", ")}` };
   return s;
@@ -131,6 +138,15 @@ export async function askScope(p: Prompter, cwd: string, write: (t: string) => v
 
   write("\n" + cardText(CARDS.host, []) + "\n");
   if (yes(await p.ask("Check this machine? (y/N) "))) scope.areas.host = {};
+
+  write("\n");
+  const rawCloud = await p.ask("Cloud accounts: which to check (aws, azure, gcp), separated by spaces, using the sign-in already on this machine, or press Enter to skip:\n> ");
+  const providers = [...new Set(rawCloud.toLowerCase().split(/[\s,]+/).filter((x) => (PROVIDERS as readonly string[]).includes(x)))];
+  if (providers.length) {
+    const names = providers.map((x) => ({ aws: "AWS", azure: "Azure", gcp: "Google Cloud" })[x as "aws"]);
+    write("\n" + cardText(CARDS.cloud, names) + "\n");
+    if (yes(await p.ask("Check these cloud accounts? (y/N) "))) scope.areas.cloud = Object.fromEntries(providers.map((x) => [x, {}]));
+  }
   return scope;
 }
 
@@ -157,6 +173,7 @@ export interface MapOptions {
   web?: Omit<WebOptions, "token">;
   hostIO?: HostIO;
   network?: NetworkOptions;
+  cloud?: CloudOptions;
   /** Ask whether to open the report at the end. Defaults to on in a terminal, off in CI. */
   offerOpen?: boolean;
   opener?: (path: string) => void;
@@ -283,6 +300,14 @@ export async function runMap(o: MapOptions): Promise<MapOutcome> {
   if (scope.areas.network) results.push(await runNetwork(scope.areas.network, log, o.network));
 
   if (scope.areas.host) results.push(runHost(log, o.hostIO));
+
+  if (scope.areas.cloud) {
+    write("\nReading cloud account settings, read-only. This can take a few minutes.\n");
+    const c = await runCloud(scope.areas.cloud, log, o.cloud);
+    for (const n of c.notes) write(`  Checked ${n}\n`);
+    results.push(c.result);
+    inventory.push(...c.inventory);
+  }
 
   // Known leftovers the person accepted in .quantum-scan-ignore (websites and this machine; code was handled per folder).
   const ignorePath = join(o.cwd, IGNORE_FILE);

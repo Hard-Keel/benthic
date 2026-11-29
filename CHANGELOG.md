@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0
+
+- **Live cloud account checks.** `quantum-scan cloud --provider aws` reads your AWS account's encryption settings: KMS key types, ACM certificates, Application, Network and Classic Load Balancer TLS policies (including whether key exchange is post-quantum) and CloudFront minimum TLS versions. `--provider azure` reads Key Vault keys and certificates, and `--provider gcp` reads Cloud KMS keys. It runs through the provider's own command line tool and the sign-in already on your machine, makes only list, describe, get and show calls from a fixed list, and never changes anything, uses a key, reads secrets or handles credentials. Writes the same findings, CBOM, SARIF and migration plan as `map`. The read-only permissions it needs are in the README.
+- **AWS services beyond keys and load balancers:** API Gateway (including the post-quantum TLS policy), OpenSearch, Transfer Family SFTP and FTP servers (including post-quantum SSH key exchange), Private CA, uploaded IAM certificates, encryption in transit and at rest for ElastiCache, RDS, Aurora, Redshift, EFS and MSK, RDS certificate authorities that have expired or expire soon, default EBS encryption, SSH key pairs, S3 buckets without a TLS rule, plain HTTP on load balancers and CloudFront, and CloudFront origins on old TLS.
+- **Azure:** storage accounts that accept plain HTTP, App Service and Functions apps (HTTPS only, minimum TLS, plain FTP), and Redis caches with the unencrypted port open. **Google Cloud:** load balancer SSL policies and certificates, and Cloud SQL encryption and certificate expiry.
+- A service AWS doesn't offer in a region is listed once, with the regions, instead of as an error for each.
+- `quantum-scan map` can now include cloud accounts, asking first like every other area, and scope files accept a `cloud` section.
+- The anonymized summary for cloud checks holds only rule ids and algorithm names, never account ids, ARNs, resource names or regions.
+
 ## 0.4.0
 
 - **Find forgotten hostnames.** `quantum-scan hosts example.com` lists the names under a domain from public certificate logs (crt.sh), so old APIs, staging sites and vendor portals on your domain don't get missed. One request to the public log; none of the hosts are contacted. Respects offline mode.

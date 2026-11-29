@@ -1,7 +1,7 @@
 {
   "name": "@hardkeel/quantum-scan",
-  "version": "0.4.0",
-  "description": "Post-quantum readiness scanner: finds encryption quantum computers will break (RSA, ECC, DH), weak encryption, exposed infrastructure settings and leaked keys in code, config, websites, networks and servers. Writes a CycloneDX CBOM, SARIF and a NIST migration plan.",
+  "version": "0.5.0",
+  "description": "Post-quantum readiness scanner: finds encryption quantum computers will break (RSA, ECC, DH), weak encryption, exposed infrastructure settings and leaked keys in code, config, websites, networks, servers and AWS, Azure and Google Cloud accounts. Writes a CycloneDX CBOM, SARIF and a NIST migration plan.",
   "license": "Apache-2.0",
   "author": "Hard Keel (https://hardkeel.com)",
   "homepage": "https://hardkeel.com/quantum-scan/",
@@ -30,6 +30,11 @@
     "kubernetes",
     "cloudformation",
     "github-action",
+    "aws",
+    "azure",
+    "google-cloud",
+    "kms",
+    "cloud-security",
     "cli"
   ],
   "type": "module",

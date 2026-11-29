@@ -35,6 +35,14 @@ export const CARDS = {
         never: "change a setting, read a private key, or connect to anything.",
         cost: "Reads local settings only. No network connections.",
     },
+    cloud: {
+        area: "cloud",
+        title: "Cloud accounts",
+        touch: (t) => `${list(t)}, through ${t.length === 1 ? "its" : "their"} own command-line tool${t.length === 1 ? "" : "s"} (aws, az, gcloud) and the sign-in already on this machine.`,
+        read: "the type and size of each key in the provider's key service (AWS KMS, Azure Key Vault, Google Cloud KMS), the key type of each certificate and certificate authority, the TLS settings of load balancers, CDNs, APIs, apps and file transfer servers, and whether databases, caches, storage and file systems require encryption in transit and at rest.",
+        never: "create, change or delete anything, use a key, read a secret or a private key, or ask for, store or send your credentials. Every call is a list, describe, get or show call.",
+        cost: "A few dozen read-only calls per region, subscription or project. A whole AWS account usually takes a few minutes.",
+    },
 };
 export function cardText(card, targets) {
     const lines = [
