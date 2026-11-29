@@ -1,0 +1,15 @@
+# Written to be hard: Helm values and settings spread over lines.
+ingress:
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-protocols: "TLSv1 TLSv1.2"  # expect: TLS-VERSION
+    nginx.ingress.kubernetes.io/ssl-ciphers: "ECDHE-RSA-AES128-GCM-SHA256"
+redis:
+  auth:
+    password: "Xr7pQ2mW9vLs4KtB"  # expect: SECRET
+  tls:
+    enabled: false  # expect: CONFIG
+postgres:
+  url: "postgres://reports:${REPORTS_PASSWORD}@db:5432/reports"
+signing:
+  keyType: rsa  # expect: RSA
+  keySize: 1024

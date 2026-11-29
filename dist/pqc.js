@@ -1,5 +1,6 @@
 // Detects post-quantum encryption already in use (ML-KEM, ML-DSA, SLH-DSA, FN-DSA, hybrids).
 // Used only by the readiness score, to credit migration work. Never reported as a problem.
+import { COMMENT_LINE, stripTrailingComment } from "./comments.js";
 // Order matters: the first rule that matches a line wins, so hybrids come before plain ML-KEM.
 const PQC_RULES = [
     { pattern: /\b(?:X25519|SecP256r1|SecP384r1)[-_]?MLKEM[-_]?(?:768|1024)\b|\bX25519Kyber768\b/i, algorithm: "Hybrid ML-KEM key exchange", use: "key-establishment" },
@@ -18,9 +19,10 @@ export function findPqc(path, content) {
     const out = [];
     const lines = content.split(/\r?\n/);
     for (let i = 0; i < lines.length; i++) {
-        const text = lines[i];
-        if (text.length > 2000)
+        // A comment that names ML-KEM is a plan, not use.
+        if (lines[i].length > 2000 || COMMENT_LINE.test(lines[i]))
             continue;
+        const text = stripTrailingComment(lines[i], path);
         for (const r of PQC_RULES) {
             if (r.pattern.test(text)) {
                 out.push({ algorithm: r.algorithm, use: r.use, file: path, line: i + 1 });

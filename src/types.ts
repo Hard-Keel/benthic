@@ -2,6 +2,7 @@
 
 import type { InventoryItem } from "./inventory.ts";
 import type { PqcSignal } from "./pqc.ts";
+import type { Library } from "./deps.ts";
 
 export type Risk =
   | "quantum-vulnerable" // safe today, broken by a large quantum computer (Shor)
@@ -35,6 +36,29 @@ export interface Finding {
   snippet: string; // trimmed source line, secrets masked
   fix: string; // what to migrate to
   keySize?: number;
+  /** Named elliptic curve, where the code, key or certificate says: "P-256", "secp256k1". */
+  curve?: string;
+  /** Set when the finding is a certificate or public key read from the file itself (PEM). */
+  material?: KeyMaterial;
+  /**
+   * Where the value behind it came from, when it isn't on the line itself: a constant set in this
+   * file or another, a call that passes the algorithm or key size into the function. First the place
+   * the value is written, then each call it passes through.
+   */
+  via?: { file: string; line: number; note: string }[];
+}
+
+/** A certificate, certificate request, public key or parameter block found in a file. */
+export interface KeyMaterial {
+  type: "certificate" | "certificate-request" | "public-key" | "parameters";
+  subject?: string;
+  issuer?: string;
+  notBefore?: string; // ISO 8601
+  notAfter?: string; // ISO 8601
+  /** The signature algorithm, as its OID name: "sha256WithRSAEncryption". */
+  signatureAlgorithm?: string;
+  signatureOid?: string;
+  keyOid?: string;
 }
 
 export interface ScanResult {
@@ -42,4 +66,5 @@ export interface ScanResult {
   filesScanned: number;
   pqc: PqcSignal[]; // post-quantum encryption already in use, for the readiness score
   inventory: InventoryItem[]; // every other algorithm in use (AES, SHA-2, ...), for the CBOM; never scored
+  libraries?: Library[]; // encryption libraries named in package manifests, for the CBOM; never scored
 }

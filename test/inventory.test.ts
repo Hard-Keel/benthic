@@ -58,7 +58,7 @@ test("inventory: the CBOM lists safe algorithms next to findings, with usage, mo
   assert.equal(sha.properties.find((p) => p.name === "hardkeel:occurrences")?.value, "2");
   assert.equal(sha.properties.find((p) => p.name === "hardkeel:risk")?.value, "ok");
   const aes = byName["AES-128-CBC"].cryptoProperties as { algorithmProperties: Record<string, unknown> };
-  assert.deepEqual(aes.algorithmProperties, { primitive: "block-cipher", nistQuantumSecurityLevel: 1, parameterSetIdentifier: "128", mode: "cbc", cryptoFunctions: ["encrypt", "decrypt"] });
+  assert.deepEqual(aes.algorithmProperties, { primitive: "block-cipher", nistQuantumSecurityLevel: 1, parameterSetIdentifier: "128", mode: "cbc", cryptoFunctions: ["encrypt", "decrypt"], classicalSecurityLevel: 128 });
   assert.match(byName["AES-128-CBC"].properties.map((p) => p.value).join(" "), /integrity/);
 });
 

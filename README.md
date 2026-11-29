@@ -40,9 +40,12 @@ Plan for later
 | `--cbom <file>` | Write the encryption inventory as a CycloneDX 1.6 CBOM |
 | `--report <file>` | Write the migration report, in the order to fix things |
 | `--badge <file>` | Write a quantum readiness badge (SVG) to put on your README |
-| `--format text\|json\|sarif\|cyclonedx` | What to print. SARIF works with GitHub code scanning; `cyclonedx` prints the encryption inventory (CBOM) |
+| `--format text\|json\|sarif\|cyclonedx\|sonar` | What to print. SARIF works with GitHub code scanning; `cyclonedx` prints the encryption inventory (CBOM); `sonar` writes SonarQube external issues |
 | `--output <file>` | Write that output to a file |
-| `--fail-on <list>` | Exit with 1 on `secret`, `weak-now`, `exposed`, `quantum-vulnerable`, or `none`. Default `secret,weak-now,exposed` |
+| `--fail-on <list>` | Exit with 1 on `secret`, `weak-now`, `exposed`, `quantum-vulnerable`, `increase`, `policy`, or `none`. Default `secret,weak-now,exposed` |
+| `--policy <file>` | Check results against your own policy file. Without it, `.quantum-scan.yml` at the top of the scanned folder is used if there is one |
+| `--profile cnsa2` | Also list what NSA's CNSA 2.0 suite doesn't allow, like AES-128, SHA-256, ML-KEM-768 or SLH-DSA. With `--fail-on profile`, exit with 1 if there is any. Doesn't change the grade |
+| `--baseline <file>` | Compare with an earlier run (a CBOM from `--cbom`, or `--format json` output) and show what went up or down. With `--fail-on increase`, exit with 1 if anything quantum-breakable went up |
 | `--quiet` | Leave out the closing line about installing on GitHub |
 | `--offline` | Send nothing to Hard Keel |
 
@@ -61,11 +64,50 @@ Put the grade on your README with `--badge quantum-readiness.svg`, or install Ha
 
 - **Encryption quantum computers will break:** RSA, elliptic-curve (ECDSA, ECDH, Ed25519, X25519) and Diffie-Hellman.
 - **Weak encryption:** MD5, SHA-1, DES, 3DES, RC4, ECB mode, DSA, RSA under 2048 bits, TLS 1.0 and 1.1.
-- **Exposed infrastructure settings:** storage or databases open to the public, admin and database ports open to the whole internet, encryption at rest turned off, unencrypted traffic allowed, and certificate checks turned off.
+- **Exposed infrastructure settings:** storage or databases open to the public, admin and database ports open to the whole internet, encryption at rest turned off, unencrypted traffic allowed, and certificate checks turned off, in config and in application code (`InsecureSkipVerify`, `rejectUnauthorized: false`, `verify=False`).
 - **Weak TLS in config:** old TLS versions and weak cipher suites in nginx, Apache, HAProxy, load balancer and CDN settings.
+- **Keys and certificates in files:** PEM certificates, certificate requests and public keys, read for their real algorithm, curve and size (including ones pasted into JSON or code strings and JWKS `x5c` entries). JSON Web Keys, JOSE algorithm settings, and Ethereum signatures (EIP-712, EIP-2612 permit, EIP-3009, `ecrecover`) on secp256k1. TLS key exchange group settings without ML-KEM in nginx, Apache, HAProxy, Caddy, OpenSSL, Envoy, Traefik and Java, and AWS load balancer policies that aren't post-quantum.
+- **Encryption libraries you depend on:** package.json, requirements.txt, pyproject.toml, go.mod, pom.xml, build.gradle, Cargo.toml, Gemfile, composer.json and .csproj are read for JWT, JOSE, TLS, SSH, wallet and post-quantum libraries, with what each one offers. Only runtime dependencies count. They're listed in the inventory and the CBOM (with package URLs) and never change the grade.
+- **Wallet addresses:** Ethereum account addresses in code and settings are listed to check, since an account someone holds a key for is controlled by secp256k1.
+- **Hash-based signature parameters:** LMS and XMSS parameter sets that SP 800-208 doesn't approve, or that use SHA-256 where a SHAKE256 set gives more margin, are listed as worth a look. They never change the grade.
 - **Leaked keys and passwords:** private keys, cloud and API tokens, passwords in connection strings, Terraform, CloudFormation, Dockerfiles and Kubernetes Secrets. They are masked in all output.
 
+A comment after code on the same line is left out, so `# was RS256` doesn't count as RSA and `# TODO: ML-KEM` doesn't count as post-quantum work.
+
+It reads code the way it's written, not one line at a time. A key size or algorithm held in a constant is read where it's used (`key_size=KEY_BITS`), a call spread over several lines is read as one, Python import aliases are followed (`RSA as PyRSA`), and import lines, type names and regular expressions that only mention an algorithm don't count.
+
 It reads Python, JavaScript and TypeScript, Go, Java, plus Rust, C#, PHP, Ruby, Swift and C or C++ with OpenSSL through community rules, and Terraform and OpenTofu, CloudFormation, Kubernetes manifests, Dockerfiles, and nginx, Apache and HAProxy configs. A plain scan looks at files only. To check live websites and this machine too, use `quantum-scan map`. To check your AWS, Azure or Google Cloud account, use `quantum-scan cloud`.
+
+## Container images
+
+```sh
+docker save shop/api:1.4 -o api.tar
+npx @hardkeel/quantum-scan image api.tar
+```
+
+Scans a saved image offline: `docker save` or `podman save` archives, OCI layouts, and unpacked root filesystems, with gzip or zstd layers (zstd needs Node 22.15 or later). Nothing is pulled or run. It applies the layers in order (deleted files stay deleted) and reports:
+
+- **System encryption packages** from the Debian, Ubuntu or Alpine package list: OpenSSL, OpenSSH, Java, Go, GnuTLS, NSS and others, with whether that version can do post-quantum key exchange.
+- **Go programs** built into the image, read for the Go version and modules they were built with. Go 1.24 and later use hybrid ML-KEM by default.
+- **Settings** in the image: sshd and OpenSSL config, nginx, Apache and HAProxy, host keys and certificates.
+- **Your application code and keys or passwords** left in any layer, and secrets set with `ENV` in the image's build history.
+
+It takes the same options as a folder scan, so `--cbom`, `--format sarif` and `--fail-on` work the same way.
+
+## How accurate it is
+
+Measured, and repeatable with one command. On a labeled corpus of 104 findings with many look-alike negatives, it reports 102 of them and nothing wrong. On 14 public repositories at pinned commits, 192 of the 203 findings it reports are right (94.6%), each one labeled by hand. The method, the caveats and every wrong finding are in [docs/ACCURACY.md](docs/ACCURACY.md); run it yourself with `npm run bench` and `npm run bench:real`.
+
+## Checking a release
+
+Every release is built and signed by this repository's release workflow, with npm provenance and Sigstore build attestations for the package, its SBOM and the built Action files. No long-lived signing keys exist. To check one:
+
+```sh
+npm audit signatures
+gh attestation verify hardkeel-quantum-scan-<version>.tgz --repo Hard-Keel/quantum-scan-cli
+```
+
+More in [docs/VERIFYING.md](docs/VERIFYING.md).
 
 ## Encryption map
 
@@ -81,6 +123,8 @@ Checks more than code, one area at a time, and asks before each one. For every a
   ```sh
   npx @hardkeel/quantum-scan prove example.com
   ```
+
+  Just want to know whether a site offers quantum-safe TLS? `quantum-scan tls example.com api.example.com:8443` makes two ordinary handshakes with each host you name (up to 20) and reports whether hybrid ML-KEM key exchange was agreed, plus the certificate's key. For SSH, name `ssh://git.example.com`: it reads the key exchange and host key methods the server announces before any login, and sends nothing but a client banner. Add `--require-pq` to exit with 1 if any host doesn't offer it, or `--cbom <file>` for the result as a CBOM. It contacts only the hosts you list and sends nothing to Hard Keel.
 
   Not sure which hostnames you have? `quantum-scan hosts example.com` lists the names under your domain from public certificate logs (crt.sh), including old APIs and staging sites people forget. It reads the public log only and contacts none of the hosts; paste the list into `map` to check them. Add `--all` for names seen only on certificates that expired in the last year, or `--json`.
 
@@ -225,6 +269,48 @@ legacy.example.com
 
 Accepted items still appear in the report, in their own section, but don't count toward the score.
 
+## Your own policy
+
+Put a `.quantum-scan.yml` at the top of the repository, or pass `--policy <file>`:
+
+```yaml
+name: Acme encryption policy
+deny: [SHA-1, 3DES, RSA-1024]   # not allowed anywhere, in findings or the inventory
+min-key-size:
+  RSA: 3072
+  AES: 256
+allow:                          # agreed exceptions, each with a reason
+  - path: legacy/**
+    algorithm: RSA
+    reason: The payments partner only takes RSA until its 2027 upgrade
+    expires: 2027-06-30
+severity:                       # by algorithm or rule id
+  MD5: critical
+fail: true                      # same as --fail-on policy
+```
+
+Each break of the policy is listed with its file and line. An exception past its `expires` date stops counting and is reported, and so is an exception that no longer matches anything. A policy changes severities in the report, SARIF, SonarQube and JSON output, but never the grade, which is the same for everyone. A mistake in the file stops the run with exit code 2 and the line it's on.
+
+## Comparing two inventories
+
+```
+quantum-scan diff before.cbom.json after.cbom.json
+```
+
+Lists the encryption methods and libraries added, removed and changed (risk, version, properties or where they're used) between two CycloneDX CBOMs, from this tool or any other. Add `--format json` for the full result, and `--fail-on added,removed,changed,new-risk` to fail CI. `new-risk` fails only when something weak or quantum-breakable was added or got worse.
+
+## How findings are traced
+
+A constant is followed from where it's set to where it's used, in the same file or in another file that imports it. A value passed into a function is followed to the call inside it, up to three calls deep, and a default value counts when a caller leaves the argument out. Calls from tests, examples and docs don't count. A traced finding shows the lines it came through:
+
+```
+  python/digest.py:5  MD5 hash
+    from python/accounts.py:3  LEGACY_HASH = "md5"
+    from python/accounts.py:7  password_digest() is called with algo = "md5"
+```
+
+In SARIF the same lines are related locations and a code flow, and in SonarQube they're secondary locations. This is not full data-flow analysis: values built at run time, kept in objects, or reached through dynamic dispatch are not followed.
+
 ## Anonymized sharing
 
 We share anonymized, aggregated usage stats about how our checks perform and what kinds of encryption they find, to improve our products. It never includes your code, keys, files, server names, IP addresses or company name. You can turn this off at any time, or run fully offline.
@@ -254,9 +340,19 @@ Results drop into the security tools you already use.
 
 - Every encryption method in use is a cryptographic asset, not only the ones to fix, with its primitive, key size or parameter set, what it's used for, its object identifier where one applies, its NIST quantum security level (0 means no protection against a quantum attacker), and every file and line or host where it was seen.
 - TLS and SSH findings are protocol assets of the right type. Certificate problems, like an expired certificate, are findings, not encryption methods, so they stay out of the inventory.
+- Certificates and public keys found in files or on websites are their own assets, with subject, issuer, validity dates, signature algorithm and key, linked to the algorithm they use. Curves and classical security levels are listed too.
 - Post-quantum encryption already in use (ML-KEM, ML-DSA, SLH-DSA and hybrids) is marked `quantum-safe`, so the inventory shows progress as well as problems.
 
-Both are checked against the official SARIF 2.1.0 and CycloneDX 1.6 schemas.
+**SonarQube** (`--format sonar`) in SonarQube's generic external issue format, read by SonarQube Server 10.3 and later and SonarQube Cloud. Point `sonar.externalIssuesReportPaths` at the file:
+
+```
+quantum-scan . --offline --format sonar --output quantum-scan.sonar.json
+sonar-scanner -Dsonar.externalIssuesReportPaths=quantum-scan.sonar.json
+```
+
+Each kind of problem is its own rule, with severity and impact set from ours (critical is Blocker, high is High, and so on), an effort estimate, and traced lines as secondary locations. This uses SonarQube's own import, so there's no plugin to install.
+
+SARIF and CycloneDX output are checked against the official SARIF 2.1.0 and CycloneDX 1.6 schemas.
 
 ## In GitHub Actions
 

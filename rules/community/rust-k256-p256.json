@@ -1,0 +1,22 @@
+{
+  "id": "rust-k256-p256",
+  "title": "ECDSA and ECDH with the RustCrypto k256, p256 and p384 crates",
+  "extensions": [
+    ".rs"
+  ],
+  "pattern": "\\b(?:k256|p256|p384|p521)::(?:ecdsa|ecdh|SecretKey|PublicKey)\\b",
+  "algorithm": "ECDSA",
+  "examples": {
+    "match": [
+      "use k256::ecdsa::{SigningKey, Signature};",
+      "use p256::ecdsa::VerifyingKey;"
+    ],
+    "noMatch": [
+      "use sha2::Sha256;"
+    ]
+  },
+  "references": [
+    "https://docs.rs/k256/latest/k256/ecdsa/index.html"
+  ],
+  "author": "Hard Keel"
+}

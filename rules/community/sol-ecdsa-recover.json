@@ -1,0 +1,25 @@
+{
+  "id": "sol-ecdsa-recover",
+  "title": "Signature checks with ecrecover in Solidity or Vyper",
+  "extensions": [
+    ".sol",
+    ".vy"
+  ],
+  "pattern": "\\becrecover\\s*\\(|\\bECDSA\\.(?:recover|tryRecover)(?:Calldata)?\\s*\\(|\\bSignatureChecker\\.isValidSignatureNow\\s*\\(",
+  "algorithm": "ECDSA",
+  "examples": {
+    "match": [
+      "address signer = ecrecover(digest, v, r, s);",
+      "address who = ECDSA.recover(hash, signature);",
+      "require(SignatureChecker.isValidSignatureNow(owner, hash, sig));"
+    ],
+    "noMatch": [
+      "address signer = recoverer.lookup(digest);"
+    ]
+  },
+  "references": [
+    "https://docs.soliditylang.org/en/latest/units-and-global-variables.html#mathematical-and-cryptographic-functions",
+    "https://docs.openzeppelin.com/contracts/5.x/api/utils/cryptography"
+  ],
+  "author": "Hard Keel"
+}

@@ -1,0 +1,464 @@
+// Reads certificates, certificate requests, public keys and DH parameters committed as PEM, so the
+// inventory shows what a key really is (RSA-2048, P-256, ML-DSA-65) instead of guessing from a label.
+// PEM blocks are found in .pem and .crt files and inside JSON, YAML, code and config, including
+// blocks written as one string with "\n" escapes. Private keys are left to the secret checks.
+// Plain JavaScript only (atob, Uint8Array): this also runs in the Cloudflare Worker.
+import { ALGORITHMS } from "./rules.js";
+function tlv(b, off) {
+    if (off + 2 > b.length)
+        return null;
+    const tag = b[off];
+    if ((tag & 0x1f) === 0x1f)
+        return null; // multi-byte tags never appear in what we read
+    let len = b[off + 1];
+    let p = off + 2;
+    if (len & 0x80) {
+        const n = len & 0x7f;
+        if (n === 0 || n > 4 || p + n > b.length)
+            return null;
+        len = 0;
+        for (let i = 0; i < n; i++)
+            len = len * 256 + b[p++];
+    }
+    if (p + len > b.length)
+        return null;
+    return { tag, start: p, end: p + len };
+}
+function kids(b, t) {
+    const out = [];
+    let p = t.start;
+    while (p < t.end) {
+        const c = tlv(b, p);
+        if (!c || c.end > t.end)
+            return [];
+        out.push(c);
+        p = c.end;
+    }
+    return out;
+}
+function oidOf(b, t) {
+    if (!t || t.tag !== 0x06 || t.end <= t.start)
+        return null;
+    const first = b[t.start];
+    const parts = [Math.min(2, Math.floor(first / 40)), first - 40 * Math.min(2, Math.floor(first / 40))];
+    let v = 0;
+    for (let i = t.start + 1; i < t.end; i++) {
+        v = v * 128 + (b[i] & 0x7f);
+        if (!(b[i] & 0x80)) {
+            parts.push(v);
+            v = 0;
+        }
+    }
+    return parts.join(".");
+}
+/** Bit length of a DER INTEGER (a modulus or a prime). */
+function intBits(b, t) {
+    if (!t || t.tag !== 0x02)
+        return undefined;
+    let i = t.start;
+    while (i < t.end && b[i] === 0)
+        i++;
+    if (i >= t.end)
+        return 0;
+    return (t.end - i - 1) * 8 + (32 - Math.clz32(b[i]));
+}
+function text(b, t) {
+    const bytes = b.subarray(t.start, t.end);
+    if (t.tag === 0x1e) {
+        let s = "";
+        for (let i = 0; i + 1 < bytes.length; i += 2)
+            s += String.fromCharCode((bytes[i] << 8) | bytes[i + 1]);
+        return s;
+    }
+    return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+}
+const NAME_PARTS = { "2.5.4.3": "CN", "2.5.4.10": "O", "2.5.4.11": "OU", "2.5.4.6": "C" };
+/** "CN=api.example.com, O=Example" from an X.501 Name. */
+function nameOf(b, t) {
+    if (!t || t.tag !== 0x30)
+        return undefined;
+    const out = [];
+    for (const set of kids(b, t)) {
+        for (const atv of kids(b, set)) {
+            const [o, v] = kids(b, atv);
+            const key = NAME_PARTS[oidOf(b, o) ?? ""];
+            if (key && v)
+                out.push(`${key}=${text(b, v).slice(0, 120)}`);
+        }
+    }
+    return out.length ? out.join(", ") : undefined;
+}
+function timeOf(b, t) {
+    if (!t || (t.tag !== 0x17 && t.tag !== 0x18))
+        return undefined;
+    const s = text(b, t);
+    const m = t.tag === 0x17 ? s.match(/^(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?Z$/) : s.match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?(?:\.\d+)?Z$/);
+    if (!m)
+        return undefined;
+    const year = t.tag === 0x17 ? (Number(m[1]) >= 50 ? 1900 : 2000) + Number(m[1]) : Number(m[1]);
+    return `${String(year).padStart(4, "0")}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6] ?? "00"}Z`;
+}
+// ---------- what an OID means ----------
+const CURVES = {
+    "1.2.840.10045.3.1.1": "P-192",
+    "1.3.132.0.33": "P-224",
+    "1.2.840.10045.3.1.7": "P-256",
+    "1.3.132.0.34": "P-384",
+    "1.3.132.0.35": "P-521",
+    "1.3.132.0.10": "secp256k1",
+    "1.3.36.3.3.2.8.1.1.7": "brainpoolP256r1",
+    "1.3.36.3.3.2.8.1.1.11": "brainpoolP384r1",
+    "1.3.36.3.3.2.8.1.1.13": "brainpoolP512r1",
+    "1.2.156.10197.1.301": "SM2",
+};
+/** Classical security in bits (NIST SP 800-57 Part 1, table 2), for the CBOM. */
+export function classicalBits(algorithm, keySize, curve) {
+    if (curve) {
+        const c = { "P-192": 96, "P-224": 112, "P-256": 128, "P-384": 192, "P-521": 256, secp256k1: 128, brainpoolP256r1: 128, brainpoolP384r1: 192, brainpoolP512r1: 256, SM2: 128 };
+        if (c[curve] !== undefined)
+            return c[curve];
+    }
+    if (/^(Ed25519|X25519)$/.test(algorithm))
+        return 128;
+    if (/^(Ed448|X448)$/.test(algorithm))
+        return 224;
+    if (keySize && /^(RSA|DH|DSA)/.test(algorithm)) {
+        if (keySize >= 15360)
+            return 256;
+        if (keySize >= 7680)
+            return 192;
+        if (keySize >= 3072)
+            return 128;
+        if (keySize >= 2048)
+            return 112;
+        if (keySize >= 1024)
+            return 80;
+        return 0;
+    }
+    return undefined;
+}
+const PQ_SIG = {
+    "2.16.840.1.101.3.4.3.17": ["ML-DSA-44", 2],
+    "2.16.840.1.101.3.4.3.18": ["ML-DSA-65", 3],
+    "2.16.840.1.101.3.4.3.19": ["ML-DSA-87", 5],
+};
+const SLH = ["SHA2-128s", "SHA2-128f", "SHA2-192s", "SHA2-192f", "SHA2-256s", "SHA2-256f", "SHAKE-128s", "SHAKE-128f", "SHAKE-192s", "SHAKE-192f", "SHAKE-256s", "SHAKE-256f"];
+for (let i = 0; i < SLH.length; i++)
+    PQ_SIG[`2.16.840.1.101.3.4.3.${20 + i}`] = [`SLH-DSA-${SLH[i]}`, { 128: 1, 192: 3, 256: 5 }[Number(SLH[i].match(/\d{3}/)[0])]];
+const PQ_KEM = {
+    "2.16.840.1.101.3.4.4.1": ["ML-KEM-512", 1],
+    "2.16.840.1.101.3.4.4.2": ["ML-KEM-768", 3],
+    "2.16.840.1.101.3.4.4.3": ["ML-KEM-1024", 5],
+};
+const STATEFUL = {
+    "1.2.840.113549.1.9.16.3.17": "HSS/LMS",
+    "1.3.6.1.5.5.7.6.34": "XMSS",
+    "1.3.6.1.5.5.7.6.35": "XMSS^MT",
+};
+export const SIGNATURE_OIDS = {
+    "1.2.840.113549.1.1.2": "md2WithRSAEncryption",
+    "1.2.840.113549.1.1.4": "md5WithRSAEncryption",
+    "1.2.840.113549.1.1.5": "sha1WithRSAEncryption",
+    "1.2.840.113549.1.1.10": "RSASSA-PSS",
+    "1.2.840.113549.1.1.11": "sha256WithRSAEncryption",
+    "1.2.840.113549.1.1.12": "sha384WithRSAEncryption",
+    "1.2.840.113549.1.1.13": "sha512WithRSAEncryption",
+    "1.2.840.113549.1.1.14": "sha224WithRSAEncryption",
+    "1.2.840.10045.4.1": "ecdsa-with-SHA1",
+    "1.2.840.10045.4.3.1": "ecdsa-with-SHA224",
+    "1.2.840.10045.4.3.2": "ecdsa-with-SHA256",
+    "1.2.840.10045.4.3.3": "ecdsa-with-SHA384",
+    "1.2.840.10045.4.3.4": "ecdsa-with-SHA512",
+    "1.2.840.10040.4.3": "dsa-with-sha1",
+    "2.16.840.1.101.3.4.3.2": "dsa-with-sha256",
+    "1.3.101.112": "Ed25519",
+    "1.3.101.113": "Ed448",
+    ...Object.fromEntries(Object.entries(PQ_SIG).map(([o, [n]]) => [o, n])),
+    ...STATEFUL,
+};
+function keyInfo(b, spki) {
+    const [alg, bits] = kids(b, spki);
+    if (!alg || alg.tag !== 0x30 || !bits || bits.tag !== 0x03)
+        return null;
+    const [o, params] = kids(b, alg);
+    const keyOid = oidOf(b, o);
+    if (!keyOid)
+        return null;
+    if (/^1\.2\.840\.113549\.1\.1\.(1|7|10)$/.test(keyOid)) {
+        const inner = tlv(b, bits.start + 1);
+        const [n] = inner && inner.tag === 0x30 ? kids(b, inner) : [];
+        return { algorithm: "RSA", keySize: intBits(b, n), keyOid };
+    }
+    if (keyOid === "1.2.840.10045.2.1" || keyOid === "1.3.132.1.12") {
+        const curve = params?.tag === 0x06 ? (CURVES[oidOf(b, params) ?? ""] ?? oidOf(b, params) ?? undefined) : "explicit parameters";
+        return { algorithm: keyOid === "1.3.132.1.12" ? "ECDH" : "EC", curve, keyOid };
+    }
+    const direct = { "1.3.101.110": "X25519", "1.3.101.111": "X448", "1.3.101.112": "Ed25519", "1.3.101.113": "Ed448" };
+    if (direct[keyOid])
+        return { algorithm: direct[keyOid], keyOid };
+    if (keyOid === "1.2.840.10040.4.1" || keyOid === "1.2.840.10046.2.1" || keyOid === "1.2.840.113549.1.3.1") {
+        const [p] = params?.tag === 0x30 ? kids(b, params) : [];
+        return { algorithm: keyOid === "1.2.840.10040.4.1" ? "DSA" : "DH", keySize: intBits(b, p), keyOid };
+    }
+    if (PQ_SIG[keyOid]) {
+        const [name, level] = PQ_SIG[keyOid];
+        return { algorithm: null, keyOid, pqc: { algorithm: name, family: name.startsWith("ML") ? "ML-DSA" : "SLH-DSA", primitive: "signature", functions: ["sign", "verify"], nistQuantumLevel: level, note: "Public key read from a PEM block." } };
+    }
+    if (PQ_KEM[keyOid]) {
+        const [name, level] = PQ_KEM[keyOid];
+        return { algorithm: null, keyOid, pqc: { algorithm: name, family: "ML-KEM", primitive: "kem", functions: ["encapsulate", "decapsulate"], nistQuantumLevel: level, note: "Public key read from a PEM block." } };
+    }
+    if (STATEFUL[keyOid]) {
+        const name = STATEFUL[keyOid];
+        return { algorithm: null, keyOid, pqc: { algorithm: name, family: name.startsWith("XMSS") ? "XMSS" : "LMS", primitive: "signature", functions: ["sign", "verify"], note: "Stateful hash-based signature key read from a PEM block. Each one-time key may sign only once." } };
+    }
+    return null;
+}
+const PEM = /-----BEGIN ([A-Z0-9. ]{3,40})-----([\s\S]{0,60000}?)-----END \1-----/g;
+const SKIP_LABEL = /PRIVATE KEY|ENCRYPTED|PGP|SSH2|OPENSSH|ATTRIBUTE|PKCS7|CMS|CRL/;
+function blocks(lines) {
+    if (!lines.some((l) => l.text.includes("-----BEGIN ") || l.text.includes("x5c")))
+        return [];
+    const starts = [];
+    let off = 0;
+    for (const l of lines) {
+        starts.push(off);
+        off += l.text.length + 1;
+    }
+    const all = lines.map((l) => l.text).join("\n");
+    const indexOf = (at) => {
+        let lo = 0;
+        let hi = starts.length - 1;
+        while (lo < hi) {
+            const mid = (lo + hi + 1) >> 1;
+            if (starts[mid] <= at)
+                lo = mid;
+            else
+                hi = mid - 1;
+        }
+        return lo;
+    };
+    const out = [];
+    for (const m of all.matchAll(PEM)) {
+        if (SKIP_LABEL.test(m[1]))
+            continue;
+        // Undo the ways a block is written inside a string: "\n" escapes, and "..." + "..." concatenation.
+        const body = m[2]
+            .replace(/\\[nrt]/g, "\n")
+            .replace(/["'`]\s*\+?\s*\n\s*\+?\s*["'`]/g, "")
+            .replace(/^[^\n]*:[^\n]*$/gm, "") // PEM headers (Proc-Type: ...)
+            .replace(/[^A-Za-z0-9+/=]/g, "");
+        if (body.length < 40)
+            continue;
+        let der;
+        try {
+            const raw = atob(body);
+            der = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+        }
+        catch {
+            continue;
+        }
+        out.push({ label: m[1], der, index: indexOf(m.index ?? 0) });
+    }
+    // A JWKS carries each key's certificate chain in x5c as plain base64 DER, with no PEM armor.
+    for (const m of all.matchAll(/["']x5c["']\s*:\s*\[([^\]]{0,60000})\]/g)) {
+        for (const c of m[1].matchAll(/["']([A-Za-z0-9+/\s\\n]{200,}={0,2})["']/g)) {
+            try {
+                const raw = atob(c[1].replace(/\\n|\s/g, ""));
+                out.push({ label: "CERTIFICATE", der: Uint8Array.from(raw, (ch) => ch.charCodeAt(0)), index: indexOf((m.index ?? 0) + m[0].indexOf(c[0])) });
+            }
+            catch {
+                // not base64 after all
+            }
+        }
+    }
+    return out;
+}
+function parse(block) {
+    const b = block.der;
+    const top = tlv(b, 0);
+    if (!top || top.tag !== 0x30)
+        return null;
+    const label = block.label;
+    if (/CERTIFICATE REQUEST/.test(label)) {
+        const [info, sigAlg] = kids(b, top);
+        if (!info)
+            return null;
+        const [, subject, spki] = kids(b, info);
+        const sigOid = sigAlg ? oidOf(b, kids(b, sigAlg)[0]) : null;
+        const key = spki ? keyInfo(b, spki) : null;
+        return { key, material: { type: "certificate-request", subject: nameOf(b, subject), ...(sigOid ? { signatureOid: sigOid, signatureAlgorithm: SIGNATURE_OIDS[sigOid] ?? sigOid } : {}), ...(key ? { keyOid: key.keyOid } : {}) } };
+    }
+    if (/CERTIFICATE/.test(label)) {
+        const [tbs, sigAlg] = kids(b, top);
+        if (!tbs || tbs.tag !== 0x30)
+            return null;
+        let f = kids(b, tbs);
+        if (f[0]?.tag === 0xa0)
+            f = f.slice(1); // explicit version
+        const [, , issuer, validity, subject, spki] = f;
+        const [nb, na] = validity ? kids(b, validity) : [];
+        const sigOid = sigAlg ? oidOf(b, kids(b, sigAlg)[0]) : null;
+        const key = spki ? keyInfo(b, spki) : null;
+        return {
+            key,
+            material: {
+                type: "certificate",
+                subject: nameOf(b, subject),
+                issuer: nameOf(b, issuer),
+                notBefore: timeOf(b, nb),
+                notAfter: timeOf(b, na),
+                ...(sigOid ? { signatureOid: sigOid, signatureAlgorithm: SIGNATURE_OIDS[sigOid] ?? sigOid } : {}),
+                ...(key ? { keyOid: key.keyOid } : {}),
+            },
+        };
+    }
+    if (label === "RSA PUBLIC KEY") {
+        const [n] = kids(b, top);
+        return { key: { algorithm: "RSA", keySize: intBits(b, n), keyOid: "1.2.840.113549.1.1.1" }, material: { type: "public-key", keyOid: "1.2.840.113549.1.1.1" } };
+    }
+    if (/PUBLIC KEY/.test(label)) {
+        const key = keyInfo(b, top);
+        return key ? { key, material: { type: "public-key", keyOid: key.keyOid } } : null;
+    }
+    if (/DH PARAMETERS|DSA PARAMETERS/.test(label)) {
+        const [p] = kids(b, top);
+        const alg = /DSA/.test(label) ? "DSA" : "DH";
+        return { key: { algorithm: alg, keySize: intBits(b, p), keyOid: alg === "DSA" ? "1.2.840.10040.4.1" : "1.2.840.10046.2.1" }, material: { type: "parameters" } };
+    }
+    return null;
+}
+/** A short name for a certificate: its CN, or its whole subject. */
+function shortName(subject) {
+    if (!subject)
+        return "unnamed";
+    return subject.match(/CN=([^,]+)/)?.[1] ?? subject;
+}
+const CERT_FIX = "Plan to reissue it with an ML-DSA (FIPS 204) key once the certificate authority and the clients that check it support one.";
+/**
+ * Every certificate, public key and parameter block in the given lines. Vulnerable keys become findings;
+ * post-quantum and hash-based keys go to the inventory.
+ */
+export function findPem(path, lines) {
+    const findings = [];
+    const inventory = [];
+    for (const block of blocks(lines)) {
+        const p = parse(block);
+        if (!p)
+            continue;
+        const r = materialFindings(path, lines[block.index].no, block.label, p);
+        findings.push(...r.findings);
+        inventory.push(...r.inventory);
+    }
+    return { findings, inventory };
+}
+/** Findings and inventory for one parsed certificate, request, key or parameter block. */
+export function materialFindings(path, line, label, p) {
+    const findings = [];
+    const inventory = [];
+    const { material, key } = p;
+    const what = material.type === "certificate" ? `Certificate (${shortName(material.subject)})` : material.type === "certificate-request" ? `Certificate request (${shortName(material.subject)})` : material.type === "parameters" ? `${key?.algorithm} parameters` : "Public key";
+    if (key?.pqc) {
+        inventory.push({ ...key.pqc, file: path, line, note: `${what}. ${key.pqc.note ?? ""}`.trim() });
+    }
+    if (key?.algorithm) {
+        // A certificate's key signs (TLS 1.3, code signing); a bare EC key could be either.
+        let algorithm = key.algorithm;
+        if (algorithm === "RSA" && material.type !== "public-key" && material.type !== "parameters")
+            algorithm = "RSA signature";
+        if (algorithm === "EC" && material.type !== "public-key")
+            algorithm = "ECDSA";
+        const info = ALGORITHMS[algorithm];
+        if (info) {
+            const size = key.keySize ? `${key.algorithm}-${key.keySize}` : key.curve ? `${algorithm} ${key.curve}` : algorithm;
+            let risk = info.risk;
+            let severity = info.severity;
+            let fix = material.type === "certificate" ? `${CERT_FIX}${key.algorithm === "RSA" ? " Until then, keep RSA keys at 3072 bits or more." : ""}` : info.fix;
+            const uses = material.type === "parameters" ? "use" : "uses";
+            let title = `${what} ${uses} ${size}, ${risk === "weak-now" ? "weak today" : "breakable by quantum computers"}`;
+            if (key.keySize !== undefined && /^(RSA|DH|DSA)/.test(key.algorithm) && key.keySize < 2048) {
+                risk = "weak-now";
+                severity = "high";
+                title = `${what} ${uses} ${size}, weak today and breakable by quantum computers`;
+                fix = key.algorithm === "RSA" ? "Replace it with a 3072-bit key now, then plan the move to post-quantum methods." : `Use ${key.algorithm === "DH" ? "a 3072-bit group or ECDHE now, then ML-KEM" : "ML-DSA"}.`;
+            }
+            findings.push({
+                kind: "crypto",
+                ruleId: `pem-${material.type}`,
+                title,
+                algorithm,
+                primitive: info.primitive,
+                risk,
+                severity,
+                file: path,
+                line,
+                snippet: `-----BEGIN ${label}-----${material.subject ? ` ${material.subject}` : ""}${material.notAfter ? `, valid until ${material.notAfter.slice(0, 10)}` : ""}`.slice(0, 160),
+                fix,
+                ...(key.keySize ? { keySize: key.keySize } : {}),
+                ...(key.curve ? { curve: key.curve } : {}),
+                material,
+            });
+        }
+    }
+    // A weak hash in a certificate's own signature. A self-signed root's signature is never checked, so it is left out.
+    const weakSig = material.signatureAlgorithm?.match(/^(md2|md5|sha1)WithRSA|^ecdsa-with-SHA1$|^dsa-with-sha1$/i);
+    if (weakSig && material.type !== "parameters" && !(material.type === "certificate" && material.subject === material.issuer)) {
+        const alg = /md[25]/i.test(material.signatureAlgorithm) ? "MD5" : "SHA-1";
+        findings.push({
+            kind: "crypto",
+            ruleId: `pem-${material.type}-weak-signature`,
+            title: `${what} is signed with ${alg}, which is weak today`,
+            algorithm: alg,
+            primitive: "hash",
+            risk: "weak-now",
+            severity: "high",
+            file: path,
+            line,
+            snippet: `-----BEGIN ${label}----- signed with ${material.signatureAlgorithm}`,
+            fix: "Reissue it signed with SHA-256 or stronger.",
+            material,
+        });
+    }
+    return { findings, inventory };
+}
+/** A certificate in DER form, as a TLS handshake gives it. */
+export function parseCertificate(der) {
+    return parse({ label: "CERTIFICATE", der, index: 0 });
+}
+// ---------- OpenSSH public keys ----------
+/** Key size or curve of an OpenSSH public key ("ssh-rsa AAAA..."), from its base64 body. */
+export function sshKeyDetail(type, b64) {
+    if (type.startsWith("ecdsa-sha2-nistp"))
+        return { curve: `P-${type.slice(16)}` };
+    if (type !== "ssh-rsa" && type !== "ssh-dss")
+        return {};
+    let b;
+    try {
+        b = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    }
+    catch {
+        return {};
+    }
+    // string type, then mpint e, mpint n (RSA) or mpint p, q, g, y (DSA): each a 4-byte length, then bytes.
+    let p = 0;
+    const next = () => {
+        if (p + 4 > b.length)
+            return null;
+        const n = ((b[p] << 24) | (b[p + 1] << 16) | (b[p + 2] << 8) | b[p + 3]) >>> 0;
+        const s = p + 4;
+        p = s + n;
+        return p <= b.length ? { s, e: p } : null;
+    };
+    const t = next();
+    if (!t)
+        return {};
+    const first = type === "ssh-rsa" ? (next(), next()) : next();
+    if (!first)
+        return {};
+    let i = first.s;
+    while (i < first.e && b[i] === 0)
+        i++;
+    if (i >= first.e)
+        return {};
+    return { keySize: (first.e - i - 1) * 8 + (32 - Math.clz32(b[i])) };
+}

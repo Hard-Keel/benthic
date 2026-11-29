@@ -64,3 +64,59 @@ test("cli: --format cyclonedx and sarif write the inventory and findings", () =>
   assert.equal(bom.specVersion, "1.6");
   assert.equal(JSON.parse(readFileSync(join(dir, "f.sarif"), "utf8")).version, "2.1.0");
 });
+
+test("cli: a policy file in the folder, --fail-on policy, and sonar output", () => {
+  const dir = mkdtempSync(join(tmpdir(), "qs-"));
+  writeFileSync(join(dir, "a.py"), "k = ec.generate_private_key(ec.SECP256R1())\n");
+  const quiet = { log: console.log, err: console.error };
+  const said: string[] = [];
+  console.log = (s: string) => void said.push(String(s));
+  console.error = (s: string) => void said.push(String(s));
+  try {
+    // ECDSA is quantum-breakable, which doesn't fail by default; the policy makes it fail.
+    assert.equal(main([dir, "--offline", "--quiet"]), 0);
+    writeFileSync(join(dir, ".quantum-scan.yml"), "name: Acme\ndeny: [ECDSA]\nfail: true\n");
+    assert.equal(main([dir, "--offline", "--quiet"]), 1);
+    assert.ok(said.some((s) => s.includes("ECDSA isn't allowed by Acme.")));
+    // An exception that is still in date lets it pass.
+    writeFileSync(join(dir, "p.yml"), "deny: [ECDSA]\nallow:\n  - path: a.py\n    reason: Signing service moves next quarter\n    expires: 2999-01-01\n");
+    assert.equal(main([dir, "--offline", "--quiet", "--policy", join(dir, "p.yml"), "--fail-on", "policy"]), 0);
+    writeFileSync(join(dir, "bad.yml"), "deny: MD5\nfial: true\n");
+    assert.equal(main([dir, "--offline", "--policy", join(dir, "bad.yml")]), 2);
+    assert.ok(said.some((s) => s.includes('unknown setting "fial"')));
+    const out = join(dir, "sonar.json");
+    main([dir, "--offline", "--format", "sonar", "--output", out, "--fail-on", "none"]);
+    const sonar = JSON.parse(readFileSync(out, "utf8"));
+    assert.deepEqual(Object.keys(sonar), ["rules", "issues"]);
+    assert.equal(sonar.issues[0].primaryLocation.filePath.endsWith("a.py"), true);
+  } finally {
+    console.log = quiet.log;
+    console.error = quiet.err;
+  }
+});
+
+test("cli: quantum-scan diff compares two inventories", async () => {
+  const { run } = await import("../src/cli.ts");
+  const dir = mkdtempSync(join(tmpdir(), "qs-"));
+  writeFileSync(join(dir, "a.py"), "k = ec.generate_private_key(ec.SECP256R1())\n");
+  const quiet = { log: console.log, err: console.error };
+  const said: string[] = [];
+  console.log = (s: string) => void said.push(String(s));
+  console.error = (s: string) => void said.push(String(s));
+  try {
+    main([dir, "--offline", "--cbom", join(dir, "before.json"), "--fail-on", "none"]);
+    writeFileSync(join(dir, "b.py"), "pw = hashlib.md5(password)\n");
+    main([dir, "--offline", "--cbom", join(dir, "after.json"), "--fail-on", "none"]);
+    said.length = 0;
+    assert.equal(await run(["diff", join(dir, "before.json"), join(dir, "after.json")]), 0);
+    assert.match(said.join("\n"), /1 added, 0 removed/);
+    assert.equal(await run(["diff", join(dir, "before.json"), join(dir, "after.json"), "--fail-on", "new-risk"]), 1);
+    assert.equal(await run(["diff", join(dir, "after.json"), join(dir, "after.json"), "--fail-on", "added,changed"]), 0);
+    assert.equal(await run(["diff", join(dir, "before.json")]), 2);
+    assert.equal(await run(["diff", join(dir, "before.json"), join(dir, "after.json"), "--format", "json", "--output", join(dir, "d.json")]), 0);
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, "d.json"), "utf8")).added.map((x: { name: string }) => x.name), ["MD5"]);
+  } finally {
+    console.log = quiet.log;
+    console.error = quiet.err;
+  }
+});

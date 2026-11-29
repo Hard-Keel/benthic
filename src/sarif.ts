@@ -1,6 +1,7 @@
 // SARIF 2.1.0 output, so GitHub code scanning (and other tools) can show findings.
 
 import type { Finding } from "./types.ts";
+import { violationLabel, type PolicyViolation } from "./policy.ts";
 import { shortLabel } from "./report.ts";
 import { HELP_URI, fingerprints, securitySeverity, worstOf, type Sev } from "./sarif-common.ts";
 
@@ -44,6 +45,8 @@ export function toUri(path: string, prefix = ""): string {
 export interface SarifOptions {
   /** Folder the scanned paths sit in, relative to the repository root, so code scanning can find the files. */
   uriPrefix?: string;
+  /** What your policy rules out. The ones that are only in the inventory (not findings) become results too. */
+  policy?: PolicyViolation[];
 }
 
 export interface SarifRule {
@@ -78,8 +81,16 @@ export function buildSarif(findings: Finding[], toolVersion: string, opts: Sarif
     });
   }
   const uri = (f: Finding) => toUri(f.file, opts.uriPrefix);
+  // Your policy: what it rules out that isn't a finding already, like AES-128 under a 256-bit rule.
+  const policyOnly = (opts.policy ?? []).filter((v) => !v.finding && !v.allowed);
+  const POLICY_RULE = "policy/inventory";
+  if (policyOnly.length) {
+    const text = "An algorithm or key size that your encryption policy (.quantum-scan.yml) rules out. It doesn't change the grade.";
+    rules.set(POLICY_RULE, { id: POLICY_RULE, name: "Not allowed by your encryption policy", shortDescription: { text: "Not allowed by your encryption policy" }, fullDescription: { text }, help: { text, markdown: text }, helpUri: HELP_URI, defaultConfiguration: { level: "warning" }, properties: { tags: ["security", "encryption", "policy"], "security-severity": "5.0" } });
+  }
   const ruleIndex = new Map([...rules.keys()].map((id, i) => [id, i]));
   const prints = fingerprints(findings, (f) => `${ruleId(f)}|${uri(f)}`);
+  const policyPrints = fingerprints(policyOnly, (v) => `${POLICY_RULE}|${v.algorithm}|${toUri(v.file, opts.uriPrefix)}`);
   return {
     $schema: "https://json.schemastore.org/sarif-2.1.0.json",
     version: "2.1.0",
@@ -100,8 +111,24 @@ export function buildSarif(findings: Finding[], toolVersion: string, opts: Sarif
           message: { text: `${f.title}. ${f.fix}` },
           // SARIF lines start at 1; a finding about a whole file (line 0) points at the file alone.
           locations: [{ physicalLocation: { artifactLocation: { uri: uri(f), uriBaseId: "%SRCROOT%" }, ...(f.line > 0 ? { region: { startLine: f.line } } : {}) } }],
+          // Where the algorithm or key size was set, and each call that passed it here.
+          ...(f.via?.length
+            ? {
+                relatedLocations: f.via.map((v, n) => ({ id: n + 1, message: { text: v.note }, physicalLocation: { artifactLocation: { uri: uri({ ...f, file: v.file }), uriBaseId: "%SRCROOT%" }, region: { startLine: v.line } } })),
+                codeFlows: [{ threadFlows: [{ locations: [...f.via.map((v) => ({ location: { message: { text: v.note }, physicalLocation: { artifactLocation: { uri: uri({ ...f, file: v.file }), uriBaseId: "%SRCROOT%" }, region: { startLine: v.line } } } })), { location: { message: { text: f.title }, physicalLocation: { artifactLocation: { uri: uri(f), uriBaseId: "%SRCROOT%" }, region: { startLine: f.line } } } }] }] }],
+              }
+            : {}),
           partialFingerprints: prints[i],
-        })),
+        })).concat(
+          policyOnly.map((v, i) => ({
+            ruleId: POLICY_RULE,
+            ruleIndex: ruleIndex.get(POLICY_RULE),
+            level: "warning" as const,
+            message: { text: `${violationLabel(v)}: ${v.why}` },
+            locations: [{ physicalLocation: { artifactLocation: { uri: toUri(v.file, opts.uriPrefix), uriBaseId: "%SRCROOT%" }, ...(v.line > 0 ? { region: { startLine: v.line } } : {}) } }],
+            partialFingerprints: policyPrints[i],
+          })) as never[],
+        ),
       },
     ],
   };

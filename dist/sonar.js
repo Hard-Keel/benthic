@@ -1,0 +1,81 @@
+// SonarQube and SonarCloud: findings in Sonar's generic external issue format (SonarQube Server 10.3
+// and later, SonarQube Cloud), read with sonar.externalIssuesReportPaths. Each kind of problem is a
+// rule, with both the older type and severity and the newer impacts, so it shows in either mode.
+//
+//   quantum-scan . --format sonar --output quantum-scan-sonar.json
+//   sonar-scanner -Dsonar.externalIssuesReportPaths=quantum-scan-sonar.json
+//
+// Paths are relative to the scanned folder (or to the repository root when that is above it), so run
+// the scan from the folder Sonar uses as sonar.projectBaseDir.
+import { violationLabel } from "./policy.js";
+import { ruleId } from "./sarif.js";
+import { shortLabel } from "./report.js";
+const ENGINE = "hard-keel-quantum-scan";
+const SEVERITY = {
+    critical: { old: "BLOCKER", impact: "BLOCKER" },
+    high: { old: "CRITICAL", impact: "HIGH" },
+    medium: { old: "MAJOR", impact: "MEDIUM" },
+    low: { old: "MINOR", impact: "LOW" },
+};
+// Rough minutes to fix: a leaked key takes rotating; a quantum migration takes planning.
+const EFFORT = { secret: 30, "weak-now": 30, exposed: 15, "quantum-vulnerable": 60 };
+function path(prefix, file) {
+    const clean = (s) => s.replace(/\\/g, "/").replace(/^(\.\/)+/, "").replace(/\/+$/, "");
+    const pre = clean(prefix);
+    return pre && pre !== "." ? `${pre}/${clean(file)}` : clean(file);
+}
+const range = (line) => (line > 0 ? { textRange: { startLine: line } } : {});
+export function buildSonar(findings, opts = {}) {
+    const pre = opts.pathPrefix ?? "";
+    const rules = new Map();
+    const rank = (s) => ["low", "medium", "high", "critical"].indexOf(s);
+    const worst = new Map();
+    for (const f of findings) {
+        const id = ruleId(f);
+        const w = worst.get(id);
+        if (!w || rank(f.severity) > rank(w))
+            worst.set(id, f.severity);
+    }
+    for (const f of findings) {
+        const id = ruleId(f);
+        if (rules.has(id))
+            continue;
+        const sev = SEVERITY[worst.get(id)];
+        rules.set(id, {
+            id,
+            name: shortLabel(f),
+            description: `${f.title}. Fix: ${f.fix}`,
+            engineId: ENGINE,
+            cleanCodeAttribute: "TRUSTWORTHY",
+            type: "VULNERABILITY",
+            severity: sev.old,
+            impacts: [{ softwareQuality: "SECURITY", severity: sev.impact }],
+        });
+    }
+    const issues = findings.map((f) => ({
+        ruleId: ruleId(f),
+        effortMinutes: EFFORT[f.risk],
+        primaryLocation: { message: `${f.title}. ${f.fix}`, filePath: path(pre, f.file), ...range(f.line) },
+        ...(f.via?.length ? { secondaryLocations: f.via.map((v) => ({ message: v.note, filePath: path(pre, v.file), ...range(v.line) })) } : {}),
+    }));
+    // Your policy: what it rules out that isn't already a finding above, like AES-128 under a 256-bit rule.
+    for (const v of opts.policy ?? []) {
+        if (v.finding || v.allowed)
+            continue;
+        const id = "policy/inventory";
+        if (!rules.has(id)) {
+            rules.set(id, {
+                id,
+                name: "Not allowed by your encryption policy",
+                description: "An algorithm or key size that your .quantum-scan.yml rules out. It doesn't change the grade.",
+                engineId: ENGINE,
+                cleanCodeAttribute: "LAWFUL",
+                type: "VULNERABILITY",
+                severity: "MAJOR",
+                impacts: [{ softwareQuality: "SECURITY", severity: "MEDIUM" }],
+            });
+        }
+        issues.push({ ruleId: id, effortMinutes: 30, primaryLocation: { message: `${violationLabel(v)}: ${v.why}`, filePath: path(pre, v.file), ...range(v.line) } });
+    }
+    return { rules: [...rules.values()], issues };
+}

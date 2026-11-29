@@ -48,6 +48,8 @@ function looksLikeSecretAssignment(match: string, value: string, line: string): 
   if (NOT_A_SECRET_NAME.test(name)) return false;
   if (/^\s*(>>>|\.\.\.)\s/.test(line)) return false; // doctest example
   if (/^[a-z_-]+$/.test(value)) return false; // an identifier, like "userauth-gssapi-token"
+  if (/^[a-z][a-z0-9]*(?:_[a-z0-9]+){2,}$/.test(value)) return false; // a snake_case name, like the table "oauth2_access_token_session"
+  if (/\b(?:nosec|nolint:gosec|gitleaks:allow|pragma: allowlist secret|NOSONAR)\b/.test(line)) return false; // the author marked it as not a secret
   if (value.toLowerCase().startsWith(name.replace(/^\W+/, "").replace(/_/g, "-").toLowerCase())) return false; // a constant named for its own value, like a header name
   if (!/^[\x21-\x7e]+$/.test(value)) return false; // text in another script, like a translated "Password" label
   if (!/\d/.test(value) && value.length < 32) return false;
@@ -64,6 +66,7 @@ function looksLikeSecretAssignment(match: string, value: string, line: string): 
   if (/^[A-Z][A-Z0-9_]{5,}$/.test(value)) return false; // the name of an environment variable, like "ARGOCD_AUTH_TOKEN"
   if (/^(\/|\.{1,2}\/|~\/|[A-Za-z]:\\)/.test(value)) return false; // a file path, like "/var/run/secrets/token"
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) return false; // a URL, like "https://oauth2.googleapis.com/token"
+  if (/^0x[0-9a-fA-F]{40}$/.test(value)) return false; // a blockchain address, like a token contract's: public by design
   return true;
 }
 

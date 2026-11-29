@@ -1,0 +1,16 @@
+service: billing
+jwt:
+  algorithm: RS256  # expect: RSA
+  issuer: https://billing.example.com
+session:
+  algorithm: HS256
+  cookie_name: sid
+storage:
+  checksum: sha256
+upstream:
+  url: https://ledger.internal
+  tls_verify: true
+database:
+  host: db.internal
+  user: billing
+  password: ${DB_PASSWORD}

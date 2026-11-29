@@ -1,0 +1,14 @@
+{
+  "note": "Labels for files that can't hold comments. Each key is file:line, each value the families expected there.",
+  "expect": {
+    "infra/stack.json:6": ["CONFIG"],
+    "infra/stack.json:18": ["ECC"],
+    "config/jwks.json:3": ["RSA"],
+    "config/jwks.json:4": ["ECC"],
+    "keys/signing.pub.pem:1": ["RSA"],
+    "keys/billing.crt:1": ["ECC"],
+    "keys/authorized_keys:1": ["ECC"],
+    "keys/authorized_keys:2": ["RSA"],
+    "keys/id_deploy:1": ["SECRET"]
+  }
+}

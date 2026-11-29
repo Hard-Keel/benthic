@@ -1,7 +1,8 @@
 // Infrastructure config checks: Terraform/OpenTofu, CloudFormation, Kubernetes, Dockerfiles,
 // and nginx/Apache/HAProxy configs. Finds weak TLS, non-quantum-safe key settings, encryption
 // turned off, storage or ports open to the internet, and secrets written into config.
-import { ALGORITHMS } from "./rules.js";
+import { ALGORITHMS, langFor } from "./rules.js";
+import { stripTrailingComment } from "./comments.js";
 import { mask } from "./secrets.js";
 /**
  * Whether a pull request should read the whole file, not just the diff, for infrastructure checks.
@@ -29,7 +30,7 @@ export function infraType(path, lines) {
             return "cloudformation";
         return /\.json$/.test(p) ? "json" : "yaml";
     }
-    if (/\.(conf|cfg)$/.test(p) || /(^|\/)(nginx|apache2?|httpd|haproxy)[^/]*$/.test(p) || name === ".htaccess" || /(^|\/)sites-(available|enabled)\//.test(p))
+    if (/\.(conf|cfg)$/.test(p) || /(^|\/)(nginx|apache2?|httpd|haproxy)[^/]*$/.test(p) || name === ".htaccess" || name === "caddyfile" || /(^|\/)sites-(available|enabled)\//.test(p))
         return "webserver";
     if (/\.(sh|bash)$/.test(p))
         return "shell";
@@ -224,21 +225,74 @@ function rsaBitsOf(word) {
     const m = word.match(/RSA[_A-Z]*?_(\d{4})/i);
     return m ? Number(m[1]) : undefined;
 }
+// ---------- TLS key exchange groups ----------
+/**
+ * A list of TLS key exchange groups (curves) set in config. Naming the groups replaces the server's
+ * defaults, so a list without a hybrid ML-KEM group turns post-quantum key exchange off even where
+ * the TLS library supports it. Returns the list, or null when the line sets no group list.
+ */
+const GROUP_SETTING = [
+    /^\s*ssl_ecdh_curve\s+([^;#]+)/i, // nginx
+    /^\s*(?:ssl_conf_command|SSLOpenSSLConfCmd)\s+(?:Groups|Curves)\s+([^;#\n]+)/i, // nginx, Apache
+    /^\s*(?:ssl-default-(?:bind|server)-curves)\s+(\S+)/i, // HAProxy global
+    /^\s*bind\s[^#\n]*\scurves\s+(\S+)/i, // HAProxy bind line
+    /^\s*curves\s+([A-Za-z0-9_ ]+)$/i, // Caddy tls block
+    /^\s*(?:Groups|Curves)\s*=\s*([^#\n]+)/, // openssl.cnf
+    /["']?(?:ecdh_curves|curvePreferences|curve_preferences|CurvePreferences)["']?\s*[:=]\s*\[?([^\]\n#]+)/, // Envoy, Traefik
+    /(?:^|[\s"'])-?D?jdk\.tls\.namedGroups\s*=\s*["']?([A-Za-z0-9_,]+)/, // Java
+];
+export function tlsGroupList(text) {
+    for (const re of GROUP_SETTING) {
+        const m = text.match(re);
+        if (m)
+            return m[1].trim().replace(/["']/g, "");
+    }
+    return null;
+}
+/** True when a group list offers no hybrid ML-KEM group (X25519MLKEM768 and friends). */
+export function groupsLackMlkem(list) {
+    if (/^(auto|default|prefer_?server)$/i.test(list.trim()))
+        return false;
+    if (/MLKEM|ML-KEM|Kyber/i.test(list))
+        return false;
+    return /X25519|X448|P-?256|P-?384|P-?521|prime256v1|secp\d{3}[rk]1|Curve(?:P\d{3}|25519)|ffdhe/i.test(list);
+}
+function kexHit(line, what) {
+    return {
+        line,
+        kind: "config",
+        algorithm: "TLS key exchange",
+        risk: "quantum-vulnerable",
+        severity: "high",
+        primitive: "key-agreement",
+        title: `${what} has no quantum-safe key exchange`,
+        fix: "Put the hybrid group X25519MLKEM768 first in the list (OpenSSL 3.5+, BoringSSL, Go 1.24+), keeping the classical groups after it for older clients.",
+    };
+}
+// AWS load balancer policies that offer hybrid ML-KEM key exchange all have -PQ- in their name.
+const AWS_POLICY = /(?:^|[\s"'{,])(?:ssl_policy|SslPolicy|security_policy|SecurityPolicy)["']?\s*[:=]\s*["']?(ELBSecurityPolicy-[A-Za-z0-9-]+)/;
 export function scanInfra(path, lines) {
     const type = infraType(path, lines);
     const hits = [];
     const add = (h) => h && hits.push(h);
+    const codeLang = langFor(path);
     // Kubernetes Secret manifests: track the current YAML document's kind.
     let docKind = "";
     let inSecretData = -1;
     for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
-        const t = line.text;
-        if (t.length > 2000)
+        if (line.text.length > 2000)
             continue;
+        // `algorithm: ECDSA  # rotated yearly` sets ECDSA; the comment must not hide it.
+        const t = stripTrailingComment(line.text, path);
         if (/^\s*(#|\/\/)/.test(t)) {
             continue;
         }
+        // --- Certificate checks turned off in application code ---
+        const verifyOff = codeLang ? VERIFY_OFF[codeLang] : undefined;
+        // A nosec-style marker says someone looked and meant it (a scanner reading a server's certificate).
+        if (verifyOff?.test(t) && !NOSEC.test(line.text))
+            add(exposed(line, "TLS verification off", "Certificate checks turned off", FIX.verify, "medium"));
         // --- TLS settings (any infra or config file) ---
         if (type) {
             const mm = t.match(MIN_TLS_KEY);
@@ -251,6 +305,13 @@ export function scanInfra(path, lines) {
             const cl = t.match(CIPHER_LIST);
             if (cl && weakCiphers(cl[2]).length)
                 add(cryptoHit(line, "Weak TLS ciphers"));
+            const groups = tlsGroupList(t);
+            if (groups && groupsLackMlkem(groups))
+                add(kexHit(line, "The TLS key exchange group list"));
+            const pol = t.match(AWS_POLICY);
+            if (pol && !/-PQ-/i.test(pol[1])) {
+                add({ ...kexHit(line, `The load balancer policy ${pol[1]}`), fix: "Switch to a post-quantum policy such as ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09, which adds hybrid ML-KEM key exchange and still serves TLS 1.2 clients." });
+            }
         }
         // --- Commands that run in containers or provisioning scripts ---
         if (type === "docker" || type === "shell" || type === "yaml") {
@@ -294,7 +355,8 @@ export function scanInfra(path, lines) {
                 inSecretData = -1;
             else if (inSecretData >= 0) {
                 const kv = t.match(/^\s+([A-Za-z0-9_.-]+):\s*["']?([^\s"'#]+)["']?\s*$/);
-                if (kv && kv[2].length >= 8 && !PLACEHOLDER.test(kv[2]) && !PLACEHOLDER.test(decode(kv[2])))
+                // A Secret also holds plain settings, like the database name or host, next to the password.
+                if (kv && kv[2].length >= 8 && !NOT_SECRET_KEY.test(kv[1]) && !PLACEHOLDER.test(kv[2]) && !PLACEHOLDER.test(decode(kv[2])))
                     add(secretHit(line, kv[2], "Kubernetes Secret value"));
             }
         }
@@ -401,6 +463,16 @@ export function scanInfra(path, lines) {
         keySize: h.keySize,
     }));
 }
+const NOSEC = /\b(?:nosec|nolint:gosec|NOSONAR|noqa)\b/;
+// Code that connects without checking the server's certificate.
+const VERIFY_OFF = {
+    go: /\bInsecureSkipVerify\s*:\s*true\b/,
+    js: /\brejectUnauthorized\s*:\s*false\b|\bNODE_TLS_REJECT_UNAUTHORIZED\b['"]?\]?\s*=\s*['"]?0\b/,
+    python: /\b(?:requests|httpx|session|client|http)\.\w+\s*\(.*\bverify\s*=\s*False\b|\bssl\._create_unverified_context\s*\(|\b(?:verify_mode|cert_reqs)\s*=\s*(?:ssl\.)?CERT_NONE\b/,
+    java: /\bNoopHostnameVerifier\b|\bTrustAllStrategy\b|\bALLOW_ALL_HOSTNAME_VERIFIER\b|\bsetHostnameVerifier\s*\(\s*\(\s*\w+\s*,\s*\w+\s*\)\s*->\s*true/,
+};
+// Keys in a Kubernetes Secret that name a setting, not a credential.
+const NOT_SECRET_KEY = /^(type|provider|host|hostname|port|database|db|dbname|db[-_]name|name|user|username|user[-_]name|namespace|region|scheme|sslmode|ssl[-_]mode|driver|path|endpoint|bucket|email|url|uri|domain|server|service|cluster|project|account|realm|issuer|audience|client[-_]?id|tenant[-_]?id|app[-_]?id)$/i;
 function decode(v) {
     try {
         return /^[A-Za-z0-9+/=]+$/.test(v) && v.length % 4 === 0 ? atob(v) : v;

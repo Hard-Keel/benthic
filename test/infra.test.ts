@@ -153,11 +153,13 @@ test("kubernetes: skip TLS verify and Secret values", () => {
     "stringData:",
     "  password: hunter2hunter2xyz",
     "  username: admin",
+    "  database: petclinic",
+    "  provider: postgresql",
   ].join("\n");
   const got = infra("k8s/app.yaml", src);
   assert.ok(got.includes("TLS verification off@5"), got.join(","));
   assert.ok(got.some((g) => g.endsWith("@12")), got.join(","));
-  assert.ok(!got.some((g) => g.endsWith("@13")), got.join(","));
+  assert.ok(!got.some((g) => /@1[345]$/.test(g)), got.join(","));
 });
 
 test("dockerfile: curl -k and secret in ENV, file paths are fine", () => {

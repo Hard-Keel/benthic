@@ -372,7 +372,7 @@ test("QA-26: a map where nothing was checked isn't given a grade", () => {
 
 test("QA-27: a Go TLS curve list without ML-KEM is flagged, and one that keeps the hybrid group isn't", () => {
   const only = scanFile("gateway/server.go", "cfg := &tls.Config{\n\tCurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256},\n}\n");
-  assert.deepEqual(only.map((f) => [f.line, f.algorithm]), [[2, "X25519"]]);
+  assert.deepEqual(only.map((f) => [f.line, f.algorithm]), [[2, "TLS key exchange"]]);
   const hybrid = scanFile("gateway/server.go", "\tCurvePreferences: []tls.CurveID{tls.X25519MLKEM768, tls.X25519},\n");
   assert.equal(hybrid.length, 0);
 });

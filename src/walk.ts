@@ -18,6 +18,17 @@ function reasonOf(e: unknown): string {
   return code || (e instanceof Error ? e.message : String(e));
 }
 
+/**
+ * File bytes as text. UTF-16 files with a byte-order mark (common for files saved by Windows tools
+ * and PowerShell) are decoded as UTF-16, so they are scanned instead of being taken for binary.
+ */
+export function decodeText(buf: Uint8Array): string {
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) return new TextDecoder("utf-16le").decode(buf.subarray(2));
+  if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) return new TextDecoder("utf-16be").decode(buf.subarray(2));
+  if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) return new TextDecoder("utf-8").decode(buf.subarray(3));
+  return new TextDecoder("utf-8").decode(buf);
+}
+
 /** Throws a plain-English error when the folder itself is missing or isn't a folder. */
 export function walkFolder(root: string): WalkResult {
   if (!existsSync(root)) throw new Error(`Can't scan ${root}: that folder doesn't exist.`);
@@ -46,7 +57,7 @@ export function walkFolder(root: string): WalkResult {
         if (name !== ".git" && shouldScan(`${rel}/x`)) visit(full);
       } else if (st.isFile() && st.size <= 1_000_000 && shouldScan(rel)) {
         try {
-          res.files.push({ path: rel, content: readFileSync(full, "utf8") });
+          res.files.push({ path: rel, content: decodeText(readFileSync(full)) });
         } catch (e) {
           res.unreadable.push({ path: rel, reason: reasonOf(e) });
         }

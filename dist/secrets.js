@@ -36,6 +36,10 @@ function looksLikeSecretAssignment(match, value, line) {
         return false; // doctest example
     if (/^[a-z_-]+$/.test(value))
         return false; // an identifier, like "userauth-gssapi-token"
+    if (/^[a-z][a-z0-9]*(?:_[a-z0-9]+){2,}$/.test(value))
+        return false; // a snake_case name, like the table "oauth2_access_token_session"
+    if (/\b(?:nosec|nolint:gosec|gitleaks:allow|pragma: allowlist secret|NOSONAR)\b/.test(line))
+        return false; // the author marked it as not a secret
     if (value.toLowerCase().startsWith(name.replace(/^\W+/, "").replace(/_/g, "-").toLowerCase()))
         return false; // a constant named for its own value, like a header name
     if (!/^[\x21-\x7e]+$/.test(value))
@@ -68,6 +72,8 @@ function looksLikeSecretAssignment(match, value, line) {
         return false; // a file path, like "/var/run/secrets/token"
     if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value))
         return false; // a URL, like "https://oauth2.googleapis.com/token"
+    if (/^0x[0-9a-fA-F]{40}$/.test(value))
+        return false; // a blockchain address, like a token contract's: public by design
     return true;
 }
 export function entropy(s) {

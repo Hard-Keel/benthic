@@ -1,0 +1,18 @@
+name: accuracy
+# Scans 14 public repositories at pinned commits and checks every finding against the hand labels
+# in bench/real/labels.json. Run it by hand; it clones from GitHub and takes a few minutes.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  real:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --no-audit --no-fund
+      - run: npm run bench
+      - run: npm run bench:real

@@ -1,0 +1,5 @@
+{
+  "note": "The lowest overall precision and recall npm run bench accepts on the labeled corpus. Raise these when the scanner gets better; never lower them to make a change pass.",
+  "precision": 1,
+  "recall": 0.98
+}

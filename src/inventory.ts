@@ -4,6 +4,7 @@
 // mode and what it's used for, so the CBOM is a complete list. Nothing here changes the grade.
 
 import { langFor, type Lang } from "./rules.ts";
+import { COMMENT_LINE, stripTrailingComment } from "./comments.ts";
 
 export type InventoryPrimitive = "block-cipher" | "ae" | "hash" | "mac" | "kdf" | "kem" | "signature";
 /** CycloneDX 1.6 cryptoFunctions. */
@@ -19,6 +20,10 @@ export interface InventoryItem {
   /** NIST post-quantum security category (1-5) where one is defined for this algorithm and size. */
   nistQuantumLevel?: number;
   note?: string;
+  /** Something worth a look that doesn't change the grade, like a parameter set with a thinner margin. */
+  caution?: string;
+  /** How the CBOM marks it. Unset means "ok", or "quantum-safe" for post-quantum families. */
+  risk?: "check" | "quantum-safe" | "quantum-vulnerable";
   file: string;
   line: number; // 1-based
 }
@@ -26,6 +31,8 @@ export interface InventoryItem {
 interface InvRule {
   id: string;
   langs: Lang[];
+  /** Also run on code in other languages (C, C++, Rust, C#, Swift): for names that read the same in every language. */
+  native?: boolean;
   pattern: RegExp;
   item: (m: RegExpMatchArray, line: string) => Omit<InventoryItem, "file" | "line"> | null;
 }
@@ -99,6 +106,58 @@ function aesName(s: string): Omit<InventoryItem, "file" | "line"> | null {
 
 const NUM = (s: string | undefined) => (s ? Number(s) : undefined);
 
+// ---------- Stateful hash-based signatures (LMS/HSS and XMSS/XMSS^MT, NIST SP 800-208) ----------
+
+const STATEFUL_NOTE = "Stateful: each one-time key signs once. Never restore the signing state from a backup or share it between machines.";
+const SHA2_MARGIN =
+  "The SHA-256 parameter sets have a thinner margin than their nominal level against multi-target attacks, as discussed on the IETF CFRG and NIST pqc-forum lists. Experts there call this certificational, not a practical break. Prefer the SHAKE256 sets in new designs; existing ones need no rush.";
+const PREHASH = "For long messages, sign a fixed-length hash of the message (such as SHA-512), not the message itself.";
+
+function hashSet(h: string): "sha2" | "shake256" | "shake128" {
+  const w = h.toUpperCase();
+  if (w.startsWith("SHA")) return w.startsWith("SHAKE") ? (w === "SHAKE256" ? "shake256" : "shake128") : "sha2";
+  return "sha2";
+}
+
+/** LMS_SHA256_M32_H10, lms_shake256_n24_h15 (Bouncy Castle), LMS-SHAKE-M24-H20. */
+function lms(hash: string, n: string, h: string): Omit<InventoryItem, "file" | "line"> {
+  const shake = /shake/i.test(hash);
+  return {
+    algorithm: `LMS-${shake ? "SHAKE" : "SHA256"}-M${n}-H${h}`,
+    family: "LMS",
+    primitive: "signature",
+    functions: ["sign", "verify"],
+    note: `${STATEFUL_NOTE} Up to 2^${h} signatures per key.`,
+    ...(shake ? { risk: "quantum-safe" as const } : { risk: "check" as const, caution: SHA2_MARGIN }),
+  };
+}
+
+function lmots(hash: string, n: string, w: string): Omit<InventoryItem, "file" | "line"> {
+  const shake = /shake/i.test(hash);
+  return {
+    algorithm: `LM-OTS-${shake ? "SHAKE" : "SHA256"}-N${n}-W${w}`,
+    family: "LMS",
+    primitive: "signature",
+    functions: ["sign", "verify"],
+    note: STATEFUL_NOTE,
+    ...(shake ? { risk: "quantum-safe" as const } : { risk: "check" as const, caution: SHA2_MARGIN }),
+  };
+}
+
+/** XMSS-SHA2_10_256, XMSSMT-SHA2_20/2_256, XMSS-SHAKE256_16_192 (SP 800-208), XMSS-SHAKE_10_256 (RFC 8391, SHAKE128). */
+function xmss(mt: string | undefined, hash: string, height: string, layers: string | undefined, n: string): Omit<InventoryItem, "file" | "line"> {
+  const set = hashSet(hash);
+  const name = `XMSS${mt ? "MT" : ""}-${set === "sha2" ? "SHA2" : set === "shake256" ? "SHAKE256" : "SHAKE"}_${height}${layers ? `/${layers}` : ""}_${n}`;
+  const base = { algorithm: name, family: mt ? "XMSS^MT" : "XMSS", primitive: "signature" as const, functions: ["sign", "verify"] as CryptoFunction[], note: `${STATEFUL_NOTE} Up to 2^${height} signatures per key.` };
+  if (n === "512" || set === "shake128") {
+    const why = set === "shake128" ? "uses SHAKE128 and" : "uses 64-byte hashes and";
+    return { ...base, risk: "check", caution: `${name} is defined in RFC 8391 but ${why} is not one of the parameter sets NIST SP 800-208 approves. Move to an approved set such as XMSS${mt ? "MT" : ""}-SHAKE256_${height}${layers ? `/${layers}` : ""}_256.` };
+  }
+  if (set === "sha2") return { ...base, risk: "check", caution: `${SHA2_MARGIN} ${PREHASH}` };
+  return { ...base, risk: "quantum-safe" };
+}
+
+
 export const INVENTORY_RULES: InvRule[] = [
   // ---------- Python ----------
   { id: "py-hash", langs: ["python"], pattern: /\bhashlib\.(sha224|sha256|sha384|sha512|sha3_\d{3}|blake2[bs])\s*\(|hashlib\.new\s*\(\s*['"](sha\d{3}|sha3_\d{3}|sha512_\d{3})['"]|\bhashes\.(SHA224|SHA256|SHA384|SHA512|SHA3_\d{3}|BLAKE2[bs])\s*\(/, item: (m) => sha(m[1] ?? m[2] ?? m[3]) },
@@ -167,21 +226,39 @@ export const INVENTORY_RULES: InvRule[] = [
     return { algorithm: `ML-DSA-${p}`, family: "ML-DSA", primitive: "signature", functions: ["sign", "verify"], nistQuantumLevel: { "44": 2, "65": 3, "87": 5 }[p as "44"] };
   } },
   { id: "pqc-slhdsa", langs: ["python", "js", "go", "java", "config"], pattern: /\bSLH[-_]?DSA(?:[-_](SHA2|SHAKE)[-_](128|192|256)[sf])?\b|\bSPHINCS\+/i, item: (m) => ({ algorithm: m[2] ? `SLH-DSA-${m[1].toUpperCase()}-${m[2]}` : "SLH-DSA", family: "SLH-DSA", primitive: "signature", functions: ["sign", "verify"], ...(m[2] ? { nistQuantumLevel: { 128: 1, 192: 3, 256: 5 }[Number(m[2])] } : {}) }) },
+  { id: "eth-address", langs: ["python", "js", "go", "java", "config"], native: true, pattern: /(?<![0-9A-Za-z])0x([0-9a-fA-F]{40})(?![0-9A-Za-z])/, item: (m, line) => ethAddress(m[1], line) },
+  { id: "pqc-lms", langs: ["python", "js", "go", "java", "config"], native: true, pattern: /(?<![A-Za-z0-9])LMS[-_]?(SHA256|SHAKE(?:256)?)[-_]?[MN](32|24)[-_]?H(5|10|15|20|25)(?![0-9])/i, item: (m) => lms(m[1], m[2], m[3]) },
+  { id: "pqc-lmots", langs: ["python", "js", "go", "java", "config"], native: true, pattern: /(?<![A-Za-z0-9])LM[-_]?OTS[-_]?(SHA256|SHAKE(?:256)?)[-_]?N(32|24)[-_]?W(1|2|4|8)(?![0-9])/i, item: (m) => lmots(m[1], m[2], m[3]) },
+  { id: "pqc-xmss", langs: ["python", "js", "go", "java", "config"], native: true, pattern: /(?<![A-Za-z0-9])XMSS(MT)?[-_](SHA2|SHAKE256|SHAKE)_(\d{1,2})(?:\/(\d{1,2}))?_(192|256|512)(?![0-9])/i, item: (m) => xmss(m[1], m[2], m[3], m[4], m[5]) },
 ];
 
 const CODE_OR_CONFIG_LANGS = new Set<Lang>(["python", "js", "go", "java", "config"]);
-const COMMENT_LINE = /^\s*(?:\/\/|\/\*|\*(?:\s|\/|$)|#(?![!\[]))/;
+const OTHER_CODE = /\.(c|cc|cpp|cxx|h|hh|hpp|rs|cs|swift|m|mm|rb|php|ex|exs|zig|sol|vy)$/i;
+
+// An account address in code or settings: a wallet, signer, owner or treasury.
+const ADDRESS_CONTEXT = /address|wallet|account|signer|owner|treasury|recipient|admin|operator|deployer|multisig|beneficiary|payee|payout/i;
+const NOT_ADDRESS_CONTEXT = /hash|\btx|commit|topic|selector|salt|nonce|checksum|sha1|digest/i;
+const ADDRESS_NOTE =
+  "If this is an account someone holds a key for (not a contract), a secp256k1 key controls it. A quantum computer could work out that key from the public key, which an account reveals the first time it signs a transaction. Contract addresses aren't controlled by a key.";
+
+function ethAddress(hex: string, line: string): Omit<InventoryItem, "file" | "line"> | null {
+  if (!ADDRESS_CONTEXT.test(line) || NOT_ADDRESS_CONTEXT.test(line)) return null;
+  // The zero address and burn addresses belong to no one.
+  if (/^0{40}$/.test(hex) || /^0+dead$/i.test(hex) || /^dead0*$/i.test(hex)) return null;
+  return { algorithm: "Ethereum address (secp256k1)", family: "ECDSA", primitive: "signature", functions: ["sign", "verify"], nistQuantumLevel: 0, risk: "check", caution: ADDRESS_NOTE };
+}
 
 /** Every non-weak algorithm used in one file. Comments and documentation are ignored. */
 export function findInventory(path: string, content: string): InventoryItem[] {
   const lang = langFor(path);
-  if (!lang || !CODE_OR_CONFIG_LANGS.has(lang) || content.includes("\u0000")) return [];
-  const rules = INVENTORY_RULES.filter((r) => r.langs.includes(lang));
+  const native = !lang && OTHER_CODE.test(path);
+  if ((!native && (!lang || !CODE_OR_CONFIG_LANGS.has(lang))) || content.includes("\u0000")) return [];
+  const rules = INVENTORY_RULES.filter((r) => (native ? r.native : r.langs.includes(lang!)));
   const out: InventoryItem[] = [];
   const lines = content.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
-    const text = lines[i];
-    if (text.length > 2000 || COMMENT_LINE.test(text)) continue;
+    if (lines[i].length > 2000 || COMMENT_LINE.test(lines[i])) continue;
+    const text = stripTrailingComment(lines[i], path);
     const seen = new Set<string>();
     for (const r of rules) {
       const m = text.match(r.pattern);
@@ -205,6 +282,17 @@ export function findInventory(path: string, content: string): InventoryItem[] {
           (y.algorithm.startsWith(x.algorithm + "-") || (x.primitive === "hash" && (y.primitive === "mac" || y.primitive === "kdf") && y.algorithm.endsWith("-" + short(x.algorithm)))),
       ),
   );
+}
+
+/** One line per algorithm that has a caution, for the text summary. */
+export function inventoryCautions(items: InventoryItem[]): { algorithm: string; at: string; caution: string; more: number }[] {
+  // Grouped by what the caution says, so LMS and its LM-OTS setting on one line read as one note.
+  const by = new Map<string, InventoryItem[]>();
+  for (const i of items) if (i.caution) by.set(i.caution, [...(by.get(i.caution) ?? []), i]);
+  return [...by.values()].map((list) => {
+    const names = [...new Set(list.map((i) => i.algorithm))];
+    return { algorithm: names.slice(0, 3).join(", ") + (names.length > 3 ? ` and ${names.length - 3} more` : ""), at: `${list[0].file}:${list[0].line}`, caution: list[0].caution!, more: list.length - 1 };
+  });
 }
 
 /** Counts by algorithm, for the text summary. */

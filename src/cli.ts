@@ -6,7 +6,7 @@
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { walkFolder } from "./walk.ts";
+import { walkFolder, type WalkResult } from "./walk.ts";
 import { buildCbom } from "./cbom.ts";
 import { migrationReportMarkdown, prSummaryLine, shortLabel, sortFindings } from "./report.ts";
 import { buildSarif } from "./sarif.ts";
@@ -18,8 +18,18 @@ import { applyIgnore, IGNORE_FILE, parseIgnore } from "./ignore.ts";
 import { ActivityLog } from "./map-activity.ts";
 import { parseScope, runMap, SCOPE_FILE } from "./map-run.ts";
 import { checkProof, parseTarget, proofRecord, publicLookup } from "./map-web.ts";
-import { inventoryCounts, type InventoryItem } from "./inventory.ts";
+import { inventoryCautions, inventoryCounts, type InventoryItem } from "./inventory.ts";
+import type { Library } from "./deps.ts";
+import { checkProfile, profileText, PROFILES, type ProfileName } from "./profile.ts";
+import { applySeverity, checkPolicy, parsePolicy, POLICY_FILES, policyFailures, policyText, PolicyError, type Policy } from "./policy.ts";
+import { buildSonar } from "./sonar.ts";
+import { cbomDiffText, diffCbom, newRisk, readCbom } from "./cbom-diff.ts";
 import { ctDomain, hostsText, lookupCt, type CtFetch } from "./map-ct.ts";
+import { checkSshQuick, checkTlsQuick, tlsTargets, tlsText } from "./tls-check.ts";
+import { imageScanInput, imageText, loadImage, type ImageScanInput } from "./image.ts";
+import { purlOf } from "./deps.ts";
+import { baselineText, compareBaseline, readBaseline, type BaselineDiff } from "./baseline.ts";
+import type { HandshakeFn, SshFn } from "./map-web.ts";
 import { buildPayload, diffRuns, sendPayload, type ErrorKind, type Payload, type RunFacts } from "./share.ts";
 import { LOCATION, PROFILE, PROJECT, PROVIDERS, REGION, runCloud, SUBSCRIPTION, type CloudRunner, type CloudScope, type Provider } from "./map-cloud.ts";
 import { rank, toFinding } from "./map-rank.ts";
@@ -27,7 +37,7 @@ import { buildMapReport, mapHtml, mapText } from "./map-report.ts";
 import { buildMapSarif } from "./map-sarif.ts";
 import { folderKey, INDUSTRIES, loadSettings, saveSettings, settingsPath, sharingState, showNoticeIfNeeded, SIZES, type FolderState, type Industry, type SharingReason, type Settings, type Size } from "./share-config.ts";
 
-export const VERSION = "0.5.0";
+export const VERSION = "0.6.0";
 const APP_URL = "https://github.com/apps/hard-keel-quantum-scan";
 
 const HELP = `Hard Keel Quantum Scan ${VERSION}
@@ -48,19 +58,41 @@ Usage:
   quantum-scan prove <domain>       Show the DNS record that proves a domain is yours
   quantum-scan hosts <domain>       List hostnames under a domain from public certificate
                                     logs, to check with map (--all, --json)
+  quantum-scan tls <host[:port]>... Quick check of sites you name: does TLS offer quantum-safe
+                                    hybrid key exchange, and what key signs the certificate.
+                                    ssh://host checks SSH key exchange the same way
+                                    (--format json|cyclonedx, --cbom <file>, --require-pq)
+  quantum-scan image <image>        Scan a container image saved to a file or folder (docker
+                                    save, podman save, an OCI layout, or an unpacked root
+                                    filesystem), offline. Takes the same options as a folder
+                                    scan
+  quantum-scan diff <before> <after> Compare two encryption inventories (CycloneDX CBOMs):
+                                    what was added, removed or changed (--format json,
+                                    --fail-on added,removed,changed,new-risk)
   quantum-scan config <setting>     Sharing, offline mode, industry and size
 
 Options:
-  --format <text|json|sarif|cyclonedx>
+  --format <text|json|sarif|cyclonedx|sonar>
                                What to print (default: text). sarif is for GitHub code
-                               scanning; cyclonedx is the encryption inventory (CBOM)
+                               scanning; cyclonedx is the encryption inventory (CBOM);
+                               sonar is for SonarQube (sonar.externalIssuesReportPaths)
   --output <file>              Write the --format output to a file instead
   --cbom <file>                Write the encryption inventory (CycloneDX 1.6 CBOM)
   --report <file>              Write the migration report (Markdown)
   --badge <file>               Write a quantum readiness badge (SVG) for your README
   --name <name>                Repository name to use in the inventory and report
   --fail-on <list>             Exit with 1 on these: secret, weak-now, exposed,
-                               quantum-vulnerable, or none (default: secret,weak-now,exposed)
+                               quantum-vulnerable, increase (more than the baseline),
+                               profile (anything --profile rules out),
+                               policy (anything your policy rules out),
+                               or none (default: secret,weak-now,exposed)
+  --policy <file>              Your encryption policy in YAML: algorithms not allowed,
+                               smallest key sizes, exceptions, severities (default:
+                               .quantum-scan.yml in the scanned folder, if there is one)
+  --profile cnsa2              Also list what NSA's CNSA 2.0 suite doesn't allow, like
+                               AES-128, SHA-256 or ML-KEM-768 (doesn't change the grade)
+  --baseline <file>            Compare with an earlier run: a CBOM from --cbom, or
+                               --format json output. Shows what went up and down
   --quiet                      Leave out the closing line about installing on GitHub
   --offline                    Send nothing to Hard Keel
   --version                    Print the version
@@ -127,7 +159,7 @@ export function repoPrefix(dir: string): string {
   }
 }
 
-function textReport(findings: Finding[], filesScanned: number, quiet: boolean, score: ReadinessScore, inventory: InventoryItem[] = []): string {
+function textReport(findings: Finding[], filesScanned: number, quiet: boolean, score: ReadinessScore, inventory: InventoryItem[] = [], libraries: Library[] = []): string {
   const out = [`Hard Keel Quantum Scan · ${filesScanned} file${filesScanned === 1 ? "" : "s"} scanned`, "", gradeSentence(score), ""];
   if (!findings.length) {
     out.push("Nothing found. No leaked keys, weak or quantum-breakable encryption, or exposed settings.");
@@ -138,7 +170,12 @@ function textReport(findings: Finding[], filesScanned: number, quiet: boolean, s
       if (!list.length) return;
       out.push("", title);
       if (note) out.push(`  ${note}`);
-      for (const f of list) out.push(`  ${f.file}:${f.line}  ${shortLabel(f)}`, `    ${f.fix}`);
+      for (const f of list) {
+        out.push(`  ${f.file}${f.line > 0 ? `:${f.line}` : ""}  ${shortLabel(f)}`);
+        // Where the value came from, when it isn't on the line: a constant, or a caller.
+        for (const v of f.via ?? []) out.push(`    from ${v.file}:${v.line}  ${v.note}`);
+        out.push(`    ${f.fix}`);
+      }
     };
     section("Fix now", sorted.filter((f) => f.risk !== "quantum-vulnerable"));
     section(
@@ -151,6 +188,17 @@ function textReport(findings: Finding[], filesScanned: number, quiet: boolean, s
     const counts = inventoryCounts(inventory);
     const shown = counts.slice(0, 6).map(([a, n]) => `${a} (${n})`).join(", ");
     out.push("", `Also in use, nothing to fix: ${shown}${counts.length > 6 ? `, and ${counts.length - 6} more` : ""}. The full list is in the inventory (--cbom).`);
+    const cautions = inventoryCautions(inventory);
+    if (cautions.length) {
+      out.push("", "Worth a look (doesn't change the grade)");
+      for (const c of cautions) out.push(`  ${c.at}  ${c.algorithm}${c.more ? ` (${c.more + 1} places)` : ""}`, `    ${c.caution}`);
+    }
+  }
+  if (libraries.length) {
+    const label: Record<Library["risk"], string> = { "quantum-vulnerable": "quantum-breakable", "quantum-safe": "post-quantum", mixed: "has both kinds", check: "worth a look" };
+    out.push("", "Encryption libraries in your dependencies (don't change the grade)");
+    for (const l of libraries.slice(0, 10)) out.push(`  ${l.file}${l.line > 0 ? `:${l.line}` : ""}  ${l.name}: ${l.provides} (${label[l.risk]})`);
+    if (libraries.length > 10) out.push(`  and ${libraries.length - 10} more in the inventory (--cbom)`);
   }
   if (!quiet) out.push("", `Check every pull request automatically: ${APP_URL}`);
   return out.join("\n");
@@ -161,7 +209,7 @@ export function main(argv: string[]): number {
 }
 
 /** The folder scan. Returns its exit code and the counts the anonymized summary may use. */
-export function scanCommand(argv: string[]): { code: number; facts?: RunFacts; stateKey?: string; state?: FolderState } {
+export function scanCommand(argv: string[], image?: ImageScanInput): { code: number; facts?: RunFacts; stateKey?: string; state?: FolderState } {
   const { opts, dir } = parseArgs(argv);
   if (opts.help) {
     process.stdout.write(HELP);
@@ -173,38 +221,83 @@ export function scanCommand(argv: string[]): { code: number; facts?: RunFacts; s
   }
   const str = (k: string) => (typeof opts[k] === "string" ? (opts[k] as string) : undefined);
 
-  let walked;
-  try {
-    walked = walkFolder(dir);
-  } catch (e) {
-    console.error(e instanceof Error ? e.message : String(e));
-    return { code: 2 };
+  let walked: WalkResult;
+  if (image) walked = { files: image.files, unreadable: [] };
+  else {
+    try {
+      walked = walkFolder(dir);
+    } catch (e) {
+      console.error(e instanceof Error ? e.message : String(e));
+      return { code: 2 };
+    }
   }
   if (walked.unreadable.length) {
     const list = walked.unreadable.slice(0, 5).map((u) => `${u.path} (${u.reason})`).join(", ");
     console.error(`Skipped ${walked.unreadable.length} path${walked.unreadable.length === 1 ? "" : "s"} that couldn't be read: ${list}${walked.unreadable.length > 5 ? ", ..." : ""}`);
   }
   const scanned = scanFiles(walked.files);
+  if (image) {
+    // A key or password in an image is there for anyone who pulls it, in every layer that holds it.
+    for (const f of scanned.findings) {
+      if (f.kind !== "secret") continue;
+      f.title = f.title.replace("committed to the repository", "stored in the image");
+      f.fix = "Revoke it and issue a new one, then pass it in at run time from a secret store. Deleting it in a later layer leaves it in the earlier one.";
+    }
+    scanned.findings.push(...image.findings);
+    const seen = new Set((scanned.libraries ?? []).map((l) => `${purlOf(l)} ${l.file}`));
+    for (const l of image.libraries) if (!seen.has(`${purlOf(l)} ${l.file}`)) (scanned.libraries ??= []).push(l);
+  }
   const { filesScanned, pqc } = scanned;
   const ignorePath = join(dir, IGNORE_FILE);
   const { kept: findings, ignored } = applyIgnore(scanned.findings, existsSync(ignorePath) ? parseIgnore(readFileSync(ignorePath, "utf8")) : []);
   const score = readinessScore(findings, pqc);
-  const repo = str("name") ?? dir;
+  const repo = str("name") ?? image?.summary.tags[0] ?? dir;
+  let diff: BaselineDiff | undefined;
+  const baselinePath = str("baseline");
+  if (baselinePath) {
+    try {
+      diff = compareBaseline(readBaseline(readFileSync(baselinePath, "utf8")), findings, scanned.inventory);
+    } catch (e) {
+      console.error(`Can't use the baseline ${baselinePath}: ${e instanceof Error ? e.message : String(e)}`);
+      return { code: 2 };
+    }
+  }
+  const profileName = str("profile");
+  if (profileName !== undefined && !(PROFILES as readonly string[]).includes(profileName)) {
+    console.error(`Unknown --profile "${profileName}". Use ${PROFILES.join(", ")}.`);
+    return { code: 2 };
+  }
+  const profile = profileName ? checkProfile(profileName as ProfileName, findings, scanned.inventory) : undefined;
+  // Your own policy: --policy, or .quantum-scan.yml at the top of the folder.
+  let policy: Policy | undefined;
+  const policyPath = str("policy") ?? (image ? undefined : POLICY_FILES.map((n) => join(dir, n)).find((p) => existsSync(p)));
+  if (policyPath) {
+    try {
+      policy = parsePolicy(readFileSync(policyPath, "utf8"));
+    } catch (e) {
+      console.error(`Can't use the policy ${policyPath}: ${e instanceof PolicyError ? e.message : e instanceof Error ? e.message : String(e)}`);
+      return { code: 2 };
+    }
+    // After the grade, which stays the same for everyone.
+    applySeverity(policy, findings);
+  }
+  const policyResult = policy ? checkPolicy(policy, findings, scanned.inventory) : undefined;
   const badgePath = str("badge");
   if (badgePath) writeFileSync(badgePath, badgeSvg(score) + "\n");
   const cbomPath = str("cbom");
-  if (cbomPath) writeFileSync(cbomPath, JSON.stringify(buildCbom(findings, { repo, toolVersion: VERSION }, scanned.inventory), null, 2) + "\n");
+  if (cbomPath) writeFileSync(cbomPath, JSON.stringify(buildCbom(findings, { repo, toolVersion: VERSION }, scanned.inventory, scanned.libraries), null, 2) + "\n");
   const reportPath = str("report");
   if (reportPath) writeFileSync(reportPath, migrationReportMarkdown(repo, findings, new Date().toISOString().slice(0, 10), score) + "\n");
 
   const format = str("format") ?? "text";
   let body: string;
-  if (format === "json") body = JSON.stringify({ tool: "hard-keel-quantum-scan", version: VERSION, filesScanned, score, findings, inventory: scanned.inventory }, null, 2);
-  else if (format === "sarif") body = JSON.stringify(buildSarif(findings, VERSION, { uriPrefix: repoPrefix(dir) }), null, 2);
-  else if (format === "cyclonedx" || format === "cbom") body = JSON.stringify(buildCbom(findings, { repo, toolVersion: VERSION }, scanned.inventory), null, 2);
-  else if (format === "text") body = textReport(findings, filesScanned, opts.quiet === true, score, scanned.inventory);
+  if (format === "json") body = JSON.stringify({ tool: "hard-keel-quantum-scan", version: VERSION, filesScanned, score, findings, inventory: scanned.inventory, libraries: scanned.libraries ?? [], ...(diff ? { baseline: diff } : {}), ...(profile ? { profile } : {}), ...(policyResult ? { policy: policyResult } : {}), ...(image ? { image: image.summary } : {}) }, null, 2);
+  else if (format === "sarif") body = JSON.stringify(buildSarif(findings, VERSION, { uriPrefix: image ? "" : repoPrefix(dir), policy: policyResult?.violations }), null, 2);
+  else if (format === "sonar") body = JSON.stringify(buildSonar(findings, { pathPrefix: image ? "" : repoPrefix(dir), policy: policyResult?.violations }), null, 2);
+  else if (format === "cyclonedx" || format === "cbom") body = JSON.stringify(buildCbom(findings, { repo, toolVersion: VERSION }, scanned.inventory, scanned.libraries), null, 2);
+  else if (format === "text") body = (image ? `${imageText(image.summary)}\n\n` : "") + textReport(findings, filesScanned, opts.quiet === true, score, scanned.inventory, scanned.libraries) + (profile ? `\n\n${profileText(profile)}` : "") + (policyResult ? `\n\n${policyText(policyResult)}` : "") + (diff ? `\n\n${baselineText(diff)}` : "");
   else {
-    console.error(`Unknown --format "${format}". Use text, json, sarif or cyclonedx.`);
+    console.error(`Unknown --format "${format}". Use text, json, sarif, cyclonedx or sonar.`);
     return { code: 2 };
   }
   const outPath = str("output");
@@ -214,7 +307,22 @@ export function scanCommand(argv: string[]): { code: number; facts?: RunFacts; s
   } else console.log(body);
 
   const failOn = (str("fail-on") ?? "secret,weak-now,exposed").split(",").map((s) => s.trim());
-  const code = findings.some((f) => failOn.includes(f.risk)) ? 1 : 0;
+  if (policy?.fail && !failOn.includes("policy")) failOn.push("policy");
+  if (failOn.includes("policy") && !policyResult) {
+    console.error(`--fail-on policy needs --policy <file> or a ${POLICY_FILES[0]} in the scanned folder.`);
+    return { code: 2 };
+  }
+  const policyFails = policyResult !== undefined && failOn.includes("policy") && policyFailures(policyResult).length > 0;
+  if (failOn.includes("increase") && !diff) {
+    console.error("--fail-on increase needs --baseline <file>.");
+    return { code: 2 };
+  }
+  if (failOn.includes("profile") && !profile) {
+    console.error("--fail-on profile needs --profile <name>.");
+    return { code: 2 };
+  }
+  const profileFails = profile !== undefined && failOn.includes("profile") && (profile.gaps.length > 0 || profile.findings > 0);
+  const code = findings.some((f) => failOn.includes(f.risk)) || (failOn.includes("increase") && diff!.up.length > 0) || profileFails || policyFails ? 1 : 0;
 
   const rules: Record<string, number> = {};
   const algorithms: RunFacts["algorithms"] = {};
@@ -413,13 +521,87 @@ export async function cloudCommand(argv: string[], runner?: CloudRunner): Promis
 }
 
 /** Entry point: subcommands, the first-run notice and the anonymized summary. */
-export async function run(argv: string[], deps: { send?: Sender; interactive?: boolean; cloudRunner?: CloudRunner } = {}): Promise<number> {
+/**
+ * quantum-scan tls: two handshakes per host the person typed, like a browser makes, or one SSH banner
+ * exchange for ssh:// hosts. Sends nothing to Hard Keel.
+ * Exit 1 with --require-pq when a host offers no hybrid ML-KEM key exchange; 2 when none could be reached.
+ */
+export async function tlsCommand(args: string[], hs?: HandshakeFn, ssh?: SshFn): Promise<number> {
+  const rest: string[] = [];
+  const opts: Record<string, string | true> = {};
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (!a.startsWith("--")) rest.push(a);
+    else if (a === "--require-pq" || a === "--help") opts[a.slice(2)] = true;
+    else opts[a.slice(2).split("=")[0]] = a.includes("=") ? a.split("=").slice(1).join("=") : (args[++i] ?? "");
+  }
+  if (opts.help || !rest.length) {
+    process.stdout.write("Usage: quantum-scan tls <host[:port] | ssh://host[:port]>... [--format text|json|cyclonedx] [--output <file>] [--cbom <file>] [--require-pq]\n");
+    return opts.help ? 0 : 2;
+  }
+  const { targets, errors } = tlsTargets(rest);
+  for (const e of errors) console.error(e);
+  if (!targets.length) return 2;
+  const results = [];
+  for (const t of targets) results.push(t.kind === "ssh" ? await checkSshQuick(t, ssh) : await checkTlsQuick(t, hs));
+  const findings = results.flatMap((r) => r.findings);
+  const cbom = () => buildCbom(findings, { repo: targets.map((t) => t.label).join(", "), toolVersion: VERSION });
+  const format = typeof opts.format === "string" ? opts.format : "text";
+  const body = format === "json" ? JSON.stringify({ version: VERSION, results }, null, 2) : format === "cyclonedx" || format === "cbom" ? JSON.stringify(cbom(), null, 2) : tlsText(results);
+  if (typeof opts.output === "string" && opts.output) writeFileSync(opts.output, body + "\n");
+  else process.stdout.write(body + "\n");
+  if (typeof opts.cbom === "string" && opts.cbom) writeFileSync(opts.cbom, JSON.stringify(cbom(), null, 2) + "\n");
+  if (results.every((r) => !r.ok)) return 2;
+  if (opts["require-pq"] && results.some((r) => r.ok && r.hybrid !== true)) return 1;
+  return 0;
+}
+
+/** quantum-scan diff <before> <after>: two encryption inventories, compared. */
+export function diffCommand(args: string[]): number {
+  const { opts } = parseArgs(args);
+  const files = args.filter((a, i) => !a.startsWith("--") && !(i > 0 && /^--(format|output|fail-on)$/.test(args[i - 1])));
+  if (opts.help || files.length !== 2) {
+    console.error("Usage: quantum-scan diff <before.cbom.json> <after.cbom.json> [--format text|json] [--output <file>] [--fail-on added,removed,changed,new-risk]");
+    return opts.help ? 0 : 2;
+  }
+  let before, after;
+  try {
+    before = readCbom(readFileSync(files[0], "utf8"), files[0]);
+    after = readCbom(readFileSync(files[1], "utf8"), files[1]);
+  } catch (e) {
+    console.error(e instanceof Error ? e.message : String(e));
+    return 2;
+  }
+  const d = diffCbom(before, after);
+  const risk = newRisk(d, after);
+  const format = typeof opts.format === "string" ? opts.format : "text";
+  if (format !== "text" && format !== "json") {
+    console.error(`Unknown --format "${format}". Use text or json.`);
+    return 2;
+  }
+  const body = format === "json" ? JSON.stringify({ tool: "hard-keel-quantum-scan", version: VERSION, ...d, newRisk: risk }, null, 2) : cbomDiffText(d) + (risk.length ? `\n\nSteps back (new or more places, with a risk to fix): ${risk.join(", ")}` : "");
+  if (typeof opts.output === "string" && opts.output) writeFileSync(opts.output, body + "\n");
+  else console.log(body);
+  const failOn = typeof opts["fail-on"] === "string" ? opts["fail-on"].split(",").map((x) => x.trim()) : [];
+  const known = new Set(["added", "removed", "changed", "new-risk", "none"]);
+  const bad = failOn.find((x) => !known.has(x));
+  if (bad) {
+    console.error(`Unknown --fail-on "${bad}". Use added, removed, changed, new-risk or none.`);
+    return 2;
+  }
+  const fails = (failOn.includes("added") && d.added.length > 0) || (failOn.includes("removed") && d.removed.length > 0) || (failOn.includes("changed") && d.changed.length > 0) || (failOn.includes("new-risk") && risk.length > 0);
+  return fails ? 1 : 0;
+}
+
+export async function run(argv: string[], deps: { send?: Sender; interactive?: boolean; handshake?: HandshakeFn; ssh?: SshFn; cloudRunner?: CloudRunner } = {}): Promise<number> {
   const send = deps.send ?? ((p: Payload) => sendPayload(p));
   const s = loadSettings();
   const [cmd, ...rest] = argv;
   if (cmd === "config") return configCommand(rest, s);
   if (cmd === "prove") return proveCommand(rest[0], s);
   if (cmd === "hosts") return hostsCommand(rest, s);
+  if (cmd === "tls") return tlsCommand(rest, deps.handshake, deps.ssh);
+  if (cmd === "diff") return diffCommand(rest);
 
   const offline = argv.includes("--offline");
   const sharing = sharingState(s, { offline });
@@ -447,6 +629,24 @@ export async function run(argv: string[], deps: { send?: Sender; interactive?: b
     await finishRun(out.facts, out.stateKey, out.state, s, sharing, send);
     if (str("fail-on") === "broken" && out.report && out.report.counts[1] > 0) return 1;
     return out.code;
+  }
+
+  if (cmd === "image") {
+    const { opts, dir } = parseArgs(rest);
+    if (opts.help || !rest.length) {
+      process.stdout.write(HELP);
+      return rest.length ? 0 : 2;
+    }
+    let input: ImageScanInput;
+    try {
+      input = imageScanInput(await loadImage(dir), dir);
+    } catch (e) {
+      console.error(e instanceof Error ? e.message : String(e));
+      return 2;
+    }
+    const r = scanCommand(rest, input);
+    await finishRun(r.facts, r.stateKey, r.state, s, sharing, send);
+    return r.code;
   }
 
   const r = scanCommand(argv);

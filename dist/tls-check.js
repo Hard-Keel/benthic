@@ -1,0 +1,120 @@
+// Quick check of hosts the person names. For TLS: the two handshakes a current browser makes.
+// One with normal settings, and one offering only the hybrid ML-KEM groups, to see whether the
+// server can do quantum-safe key exchange. Then the certificate's key and signature.
+// For SSH (ssh://host, or port 22): the settings the server announces before any login, read from
+// one connection that sends only a client banner.
+// Nothing else is probed (no old TLS versions, no cipher sweeps): the full checks stay in
+// `quantum-scan map`, which needs proof that the domain is yours.
+import { canTestHybrid, handshake, HYBRID_GROUPS, parseTarget, sshFindings, sshKexInit } from "./map-web.js";
+import { toFinding } from "./map-rank.js";
+import { materialFindings, parseCertificate } from "./der.js";
+export const MAX_TLS_TARGETS = 20;
+/** Parses the hosts typed on the command line. */
+export function tlsTargets(args) {
+    const targets = [];
+    const errors = [];
+    for (const a of args) {
+        const t = parseTarget(a);
+        if ("error" in t)
+            errors.push(t.error.replace("under a domain you proved, ", ""));
+        else if (!targets.some((x) => x.label === t.label))
+            targets.push(t);
+    }
+    if (targets.length > MAX_TLS_TARGETS)
+        errors.push(`At most ${MAX_TLS_TARGETS} hosts at a time.`);
+    return { targets: targets.slice(0, MAX_TLS_TARGETS), errors };
+}
+/** Reads what an SSH server offers and whether any of its key exchange methods is quantum-safe. */
+export async function checkSshQuick(t, ssh = sshKexInit) {
+    const k = await ssh(t.host, t.port);
+    if ("error" in k)
+        return { target: t.label, kind: "ssh", ok: false, error: k.message, hybrid: null, findings: [] };
+    const r = sshFindings(k, "web", t.label, true);
+    const kex = k.kex.filter((x) => !x.startsWith("ext-info") && !x.startsWith("kex-strict"));
+    return {
+        target: t.label,
+        kind: "ssh",
+        ok: true,
+        protocol: "SSH",
+        keyExchange: r.pqc ? kex.find((x) => /mlkem|sntrup/.test(x)) : kex[0],
+        hybrid: r.pqc,
+        ssh: { banner: k.banner, kex, hostKeys: k.hostKeys },
+        findings: r.findings.map((f) => ({ ...toFinding(f), snippet: `${t.label} ${k.banner}` })),
+    };
+}
+export async function checkTlsQuick(t, hs = handshake, hybridTestable = canTestHybrid()) {
+    const main = await hs(t.host, t.port, { minVersion: "TLSv1.2" });
+    if (!main.ok)
+        return { target: t.label, ok: false, error: main.message ?? main.error ?? "couldn't connect", hybrid: null, findings: [] };
+    let hybrid = null;
+    let kx = main.keyExchange;
+    if (main.protocol === "TLSv1.3" && hybridTestable) {
+        const h = await hs(t.host, t.port, { minVersion: "TLSv1.3", ecdhCurve: HYBRID_GROUPS });
+        hybrid = h.ok;
+        if (h.ok && h.keyExchange)
+            kx = h.keyExchange;
+    }
+    else if (main.protocol !== "TLSv1.3") {
+        hybrid = false;
+    }
+    const findings = [];
+    if (hybrid === false) {
+        findings.push({
+            kind: "config",
+            ruleId: "tls-kex",
+            title: `${t.label} offers no quantum-safe key exchange (${main.keyExchange ?? "classical"}${main.protocol === "TLSv1.3" ? "" : `, ${main.protocol ?? "old TLS"}`})`,
+            algorithm: "TLS key exchange",
+            primitive: "key-agreement",
+            risk: "quantum-vulnerable",
+            severity: "high",
+            file: t.label,
+            line: 0,
+            snippet: `${main.protocol ?? "TLS"} ${main.keyExchange ?? ""}`.trim(),
+            fix: main.protocol === "TLSv1.3"
+                ? "Turn on hybrid X25519MLKEM768 key exchange. Recent OpenSSL (3.5+), BoringSSL, nginx, Caddy and most CDNs support it."
+                : "Move to TLS 1.3 first, then turn on hybrid X25519MLKEM768 key exchange.",
+        });
+    }
+    let certificate;
+    if (main.cert) {
+        const p = parseCertificate(new Uint8Array(main.cert.raw));
+        if (p) {
+            const k = p.key;
+            certificate = { ...p.material, key: k ? (k.algorithm ? `${k.algorithm}${k.keySize ? `-${k.keySize}` : ""}${k.curve ? ` ${k.curve}` : ""}` : k.pqc?.algorithm) ?? undefined : undefined };
+            findings.push(...materialFindings(t.label, 0, "CERTIFICATE", p).findings.map((f) => ({ ...f, snippet: `${t.label} certificate ${p.material.subject ?? ""}`.trim() })));
+        }
+    }
+    return { target: t.label, ok: true, protocol: main.protocol ?? undefined, keyExchange: kx, hybrid, certificate, findings };
+}
+export function tlsText(results) {
+    const out = [];
+    for (const r of results) {
+        out.push(r.kind === "ssh" ? `ssh://${r.target}` : r.target);
+        if (!r.ok) {
+            out.push(`  Couldn't connect: ${r.error}`, "");
+            continue;
+        }
+        if (r.kind === "ssh" && r.ssh) {
+            out.push(`  ${r.ssh.banner}`, `  Key exchange ${r.keyExchange ?? "unknown"}${r.hybrid ? ", quantum-safe hybrid offered" : ", no quantum-safe option offered"}`);
+            out.push(`  Host keys: ${r.ssh.hostKeys.join(", ") || "none listed"}`);
+            for (const f of r.findings)
+                out.push(`  ! ${f.title}`, `    ${f.fix}`);
+            out.push("");
+            continue;
+        }
+        const proto = (r.protocol ?? "TLS").replace("TLSv", "TLS ");
+        const kx = r.hybrid === true
+            ? `${r.keyExchange ?? "hybrid ML-KEM"}, quantum-safe hybrid`
+            : r.hybrid === false
+                ? `${r.keyExchange ?? "classical"}, no quantum-safe option offered`
+                : `${r.keyExchange ?? "unknown"}; hybrid ML-KEM not tested (needs Node.js with OpenSSL 3.5 or later)`;
+        out.push(`  ${proto}, key exchange ${kx}`);
+        const c = r.certificate;
+        if (c)
+            out.push(`  Certificate: ${c.key ?? "unknown key"}, signed with ${c.signatureAlgorithm ?? "unknown"}${c.notAfter ? `, valid until ${c.notAfter.slice(0, 10)}` : ""}`);
+        for (const f of r.findings)
+            out.push(`  ! ${f.title}`, `    ${f.fix}`);
+        out.push("");
+    }
+    return out.join("\n").trimEnd();
+}

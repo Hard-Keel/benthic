@@ -1,5 +1,10 @@
 // Core scanner: runs crypto and secret rules over file contents.
-import { ALGORITHMS, CRYPTO_RULES, langFor } from "./rules.js";
+import { ALGORITHMS, CRYPTO_RULES, curveIn, langFor } from "./rules.js";
+import { findPem } from "./der.js";
+import { findLibraries } from "./deps.js";
+import { COMMENT_LINE, blankRegexLiterals, stripTrailingComment } from "./comments.js";
+import { fileConstants, statementAt, substitute, unaliasPython } from "./structure.js";
+import { goModules, projectContext } from "./project.js";
 import { scanInfra } from "./infra.js";
 import { findSecrets, mask } from "./secrets.js";
 import { findPqc } from "./pqc.js";
@@ -7,11 +12,9 @@ import { findInventory } from "./inventory.js";
 import { communityRulesFor } from "./community.js";
 const MAX_LINE = 2000;
 const TYPES_FILE = /\.d\.[cm]?ts$/;
-// A line that is only a comment: //, /*, a * continuation, or # (not a shebang, Rust attribute or C preprocessor line).
-const COMMENT_LINE = /^\s*(?:\/\/|\/\*|\*(?:\s|\/|$)|#(?![!\[]|include|define|if|else|endif|pragma|import|undef|error))/;
 const DOC_FILE = /\.(md|mdx|rst|txt|html?|adoc)$/i;
 // Test code is full of throwaway keys and passwords, including fakes in real token formats, so no secret counts there.
-export const TEST_PATH = /(^|\/)(tests?|__tests__|__snapshots__|testdata|test-data|testing|test[-_]?(?:utils?|helpers?|support|env|suite|fixtures?)|e2e[-_][a-z0-9_-]+|[a-z0-9_-]+[-_]tests?|(?!(?:la|con|at|pro|de)test\/)[a-z0-9]+test|fixtures?|spec|specs|mocks?|e2e|integration(?:[-_]?tests?)?|vectors|test[-_]?vectors|[a-z0-9_]+_vectors)\/|(_test\.go|_test\.py|\.(test|spec)\.[cm]?[jt]sx?)$|(^|\/)test[-_][^/]*$|(^|\/)testing[-_]?utils?\.[a-z]+$|(^|\/)fixtures?\.[cm]?[jt]sx?$/i;
+export const TEST_PATH = /(^|\/)(tests?|suites|__tests__|__snapshots__|testdata|test-data|testing|test[-_]?(?:utils?|helpers?|support|env|suite|fixtures?|resources?|data)|e2e[-_][a-z0-9_-]+|[a-z0-9_-]+[-_]tests?|(?!(?:la|con|at|pro|de)test\/)[a-z0-9]+test|fixtures?|spec|specs|mocks?|e2e|integration(?:[-_]?tests?)?|vectors|test[-_]?vectors|[a-z0-9_]+_vectors)\/|(_test\.go|_test\.py|\.(test|spec)\.[cm]?[jt]sx?)$|(^|\/)test[-_][^/]*$|(^|\/)testing[-_]?utils?\.[a-z]+$|(^|\/)fixtures?\.[cm]?[jt]sx?$/i;
 // Example and tutorial code, which is documentation in code form.
 // Translation files: "password" and "token" there are labels shown to people.
 export const LOCALE_PATH = /(^|\/)(locales?|i18n|l10n|translations?|nls)\/|\.(po|pot|xliff|xlf|ftl|strings)$/i;
@@ -21,6 +24,20 @@ export const EXAMPLE_PATH = /(^|\/)(docs?_src|docs?|examples?|samples?|tutorials
 const LOOSE_SECRET_RULES = new Set(["private-key", "generic-assignment", "db-url-password"]);
 const SKIP_PATH = /(^|\/)(node_modules|vendor|dist|build|\.git|__pycache__|\.venv|venv|target)\//;
 const SKIP_FILE = /(\.min\.js|\.map|package-lock\.json|yarn\.lock|pnpm-lock\.yaml|go\.sum|\.lock)$/;
+// A settings key that lists what is NOT allowed: a line there forbids an algorithm, it doesn't use it.
+const DENY_KEY = /(^|[^a-z])(deny|denied|disallow|disallowed|forbid|forbidden|block|blocked|blocklist|blacklist|reject|rejected|exclude|excluded|ban|banned|disable|disabled|unsupported|weak|deprecated|not_allowed)([^a-z]|$)/;
+/** Whether a config line's key (the text before its first : or =) names a deny list. */
+export function deniesOnLine(line) {
+    const key = line.split(/[:=]/)[0].replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase();
+    return DENY_KEY.test(key);
+}
+/** CycloneDX and SARIF documents, including this tool's own output: they list algorithms, they don't use them. */
+export function isInventoryDocument(path, content) {
+    if (!/\.(json|sarif|cdx|xml)$/i.test(path))
+        return false;
+    const head = content.slice(0, 4096);
+    return /"bomFormat"\s*:\s*"CycloneDX"|<bom\s[^>]*xmlns="http:\/\/cyclonedx\.org|"\$schema"\s*:\s*"[^"]*sarif[^"]*"|"version"\s*:\s*"2\.1\.0"[\s\S]{0,400}"runs"\s*:/.test(head);
+}
 export function shouldScan(path) {
     if (SKIP_PATH.test(path) || SKIP_FILE.test(path))
         return false;
@@ -36,8 +53,8 @@ function trimSnippet(line) {
  *                  (used for pull requests: only what the change added).
  */
 export function scanFile(path, content, onlyLines) {
-    if (content.includes("\u0000"))
-        return []; // binary
+    if (content.includes("\u0000") || isInventoryDocument(path, content))
+        return []; // binary, or a CBOM or SARIF report
     const lines = content.split(/\r?\n/).map((text, i) => ({ no: i + 1, text }));
     // Scan the whole file so settings see their surrounding block, then keep only the lines asked for.
     const findings = scanLines(path, lines);
@@ -47,12 +64,117 @@ export function scanFile(path, content, onlyLines) {
 export function scanPatch(path, patch) {
     return scanLines(path, patchAddedLines(patch));
 }
-export function scanLines(path, lines) {
+/** Each line as code (no comment after it, no regular expression literal in it) and the file's constants. */
+export function prepareLines(path, lines) {
+    const lang = langFor(path);
+    let codeLines = lines.map((l) => (l.text.length > MAX_LINE || COMMENT_LINE.test(l.text) ? "" : blankRegexLiterals(stripTrailingComment(l.text, path), path)));
+    if (lang === "python")
+        codeLines = unaliasPython(codeLines);
+    const consts = TYPES_FILE.test(path) || TEST_PATH.test(path) ? new Map() : fileConstants(path, codeLines);
+    return { codeLines, consts };
+}
+/** Worse first: broken today before quantum-breakable, then the smaller key. */
+function worse(a, b) {
+    const r = (f) => (f.risk === "weak-now" ? 0 : 1);
+    if (r(a) !== r(b))
+        return r(a) < r(b);
+    return (a.keySize ?? Infinity) < (b.keySize ?? Infinity);
+}
+function viaOf(path, used) {
+    const out = [];
+    for (const u of used) {
+        const steps = u.via ?? (u.name ? [{ file: path, line: u.line, note: `${u.name} = ${u.value}` }] : []);
+        for (const s of steps)
+            if (!out.some((o) => o.file === s.file && o.line === s.line))
+                out.push(s);
+    }
+    return out;
+}
+export function scanLines(path, lines, ctx = {}) {
     if (!shouldScan(path))
         return [];
     const lang = langFor(path);
     const rules = [...CRYPTO_RULES.filter((r) => r.langs.includes("any") || (lang !== null && r.langs.includes(lang))), ...communityRulesFor(path)];
     const findings = [];
+    const prep = ctx.prepared ?? prepareLines(path, lines);
+    const codeLines = prep.codeLines;
+    const importBlock = importBlockLines(lang, codeLines);
+    // This file's constants, and the ones it imports from other files (its own win on a clash).
+    const consts = ctx.project?.imported.size && !TEST_PATH.test(path) && !TYPES_FILE.test(path) ? new Map([...ctx.project.imported, ...prep.consts]) : prep.consts;
+    const scopes = TEST_PATH.test(path) ? [] : (ctx.project?.params ?? []);
+    // Findings that came from a filled-in constant or a joined call, and what they rest on.
+    const derived = new Map();
+    /** Run the encryption rules over one piece of code, reported at lines[idx]. */
+    const matchCrypto = (code, raw, idx) => {
+        const out = [];
+        for (const rule of rules) {
+            // One line can name two algorithms through the same rule: {"default": "ES256", "legacy": "RS256"}.
+            const seen = new Set();
+            for (const m of matchesOf(code, rule.pattern)) {
+                const algorithm = typeof rule.algorithm === "string" ? rule.algorithm : rule.algorithm(m);
+                if (!algorithm || seen.has(algorithm))
+                    continue;
+                seen.add(algorithm);
+                const info = ALGORITHMS[algorithm];
+                if (!info)
+                    continue;
+                // Python's usedforsecurity=False marks a hash that is only a checksum.
+                if (info.primitive === "hash" && /usedforsecurity\s*=\s*False/.test(code + raw))
+                    continue;
+                // MD5 and SHA-1 are mostly used for checksums, cache keys and ETags, which are fine.
+                // Only flag them where the code around them is about passwords, signing, tokens and the like.
+                if ((algorithm === "MD5" || algorithm === "SHA-1") && !weakHashForSecurity(raw, lines, idx))
+                    continue;
+                let keySize;
+                if (rule.keySize) {
+                    const k = code.match(rule.keySize);
+                    if (k)
+                        keySize = Number(k[1]);
+                }
+                const detail = rule.detail?.(m) ?? {};
+                if (keySize === undefined && detail.keySize)
+                    keySize = detail.keySize;
+                let curve = detail.curve;
+                if (!curve && /^(EC|ECDSA|ECDH)$/.test(algorithm))
+                    curve = /\.(sol|vy)$/i.test(path) ? "secp256k1" : curveIn(code);
+                out.push(withKeySize({
+                    kind: "crypto",
+                    ruleId: rule.id,
+                    title: `${algorithm} is ${info.risk === "weak-now" ? "weak today" : "breakable by quantum computers"}`,
+                    algorithm,
+                    primitive: info.primitive,
+                    risk: info.risk,
+                    severity: info.severity,
+                    file: path,
+                    line: lines[idx].no,
+                    snippet: trimSnippet(raw),
+                    fix: info.fix,
+                    keySize,
+                    ...(curve ? { curve } : {}),
+                }));
+            }
+        }
+        return out;
+    };
+    /** Keep a finding from a filled-in constant or a joined call, unless the line already says it. */
+    const addDerived = (f, how) => {
+        const same = findings.find((x) => x.kind === "crypto" && x.line === f.line && x.algorithm === f.algorithm);
+        if (same) {
+            refine(same, f);
+            return;
+        }
+        findings.push(f);
+        derived.set(f, how);
+    };
+    /** Findings from a filled-in line, each with what it rests on. */
+    const fromSub = (text, raw, idx, used, span) => {
+        for (const f of matchCrypto(text, raw, idx)) {
+            const via = viaOf(path, used);
+            if (via.length)
+                f.via = via;
+            addDerived(f, { from: used.filter((u) => !u.file).map((u) => u.line), ...(span ? { span } : {}), sources: via.filter((v) => v.file !== path || used.some((u) => u.file)) });
+        }
+    };
     for (let idx = 0; idx < lines.length; idx++) {
         const { no: lineNo, text: raw } = lines[idx];
         if (raw.length > MAX_LINE)
@@ -88,62 +210,188 @@ export function scanLines(path, lines) {
         // Crypto: language-scoped rules. Type declarations and comments describe code; they don't run it.
         if (TYPES_FILE.test(path) || COMMENT_LINE.test(raw))
             continue;
-        for (const rule of rules) {
-            const m = raw.match(rule.pattern);
-            if (!m)
-                continue;
-            let algorithm = typeof rule.algorithm === "string" ? rule.algorithm : rule.algorithm(m);
-            if (!algorithm)
-                continue;
-            let info = ALGORITHMS[algorithm];
-            if (!info)
-                continue;
-            // Encryption in test code is not what ships, so it stays out of the inventory and the check.
-            if (TEST_PATH.test(path))
-                continue;
-            // Python's usedforsecurity=False marks a hash that is only a checksum.
-            if (info.primitive === "hash" && /usedforsecurity\s*=\s*False/.test(raw))
-                continue;
-            // MD5 and SHA-1 are mostly used for checksums, cache keys and ETags, which are fine.
-            // Only flag them where the code around them is about passwords, signing, tokens and the like.
-            if ((algorithm === "MD5" || algorithm === "SHA-1") && !weakHashForSecurity(raw, lines, idx))
-                continue;
-            let keySize;
-            if (rule.keySize) {
-                const k = raw.match(rule.keySize);
-                if (k)
-                    keySize = Number(k[1]);
+        // In settings, a deny list names what is turned off.
+        if ((lang === "config" || lang === "any") && deniesOnLine(raw))
+            continue;
+        // Encryption in test code is not what ships, so it stays out of the inventory and the check.
+        if (TEST_PATH.test(path))
+            continue;
+        // A comment after the code describes it, and a regular expression only names an algorithm.
+        const code = codeLines[idx];
+        if (!code.trim())
+            continue;
+        // An import names a module; the code that uses it is what counts.
+        if (importBlock.has(idx) || (lang && IMPORT_LINE[lang]?.test(code)))
+            continue;
+        const direct = matchCrypto(code, raw, idx);
+        findings.push(...direct);
+        // The same line with the file's constants filled in: key_size=KEY_BITS, getInstance(TRANSFORM).
+        const sub = substitute(code, consts);
+        if (sub)
+            fromSub(sub.text, raw, idx, sub.used);
+        // A call that runs over several lines, read as one.
+        const st = statementAt(codeLines, idx);
+        const span = st && lines[st.lastIdx].no - lineNo === st.lastIdx - idx ? [lineNo, lines[st.lastIdx].no] : undefined;
+        if (st && span) {
+            const s2 = substitute(st.text, consts);
+            fromSub(s2 ? s2.text : st.text, raw, idx, s2 ? s2.used : [], span);
+        }
+        // Inside a function: the values its callers pass in, worst first.
+        const scope = scopes.length ? innermost(scopes, idx) : undefined;
+        if (scope) {
+            const texts = st && span ? [code, st.text] : [code];
+            const names = [...scope.values.keys()].filter((n) => texts.some((t) => new RegExp(`(?<![\\w$.])${n.replace(/\$/g, "\\$")}(?![\\w$])`).test(t)));
+            if (names.length) {
+                const best = new Map();
+                for (const combo of combos(names.map((n) => scope.values.get(n).map((k) => ({ ...k, name: n }))))) {
+                    const map = new Map(consts);
+                    for (const k of combo)
+                        map.set(k.name, k);
+                    texts.forEach((t, ti) => {
+                        const s3 = substitute(t, map);
+                        if (!s3 || !s3.used.some((u) => combo.includes(u)))
+                            return;
+                        for (const f of matchCrypto(s3.text, raw, idx)) {
+                            const was = best.get(f.algorithm);
+                            if (!was || worse(f, was.f))
+                                best.set(f.algorithm, { f, used: s3.used, ...(ti === 1 ? { span } : {}) });
+                        }
+                    });
+                }
+                for (const { f, used, span: sp } of best.values()) {
+                    const via = viaOf(path, used);
+                    if (via.length)
+                        f.via = via;
+                    addDerived(f, { from: used.filter((u) => !u.file).map((u) => u.line), ...(sp ? { span: sp } : {}), sources: via });
+                }
             }
-            let title = `${algorithm} is ${info.risk === "weak-now" ? "weak today" : "breakable by quantum computers"}`;
-            let severity = info.severity;
-            let risk = info.risk;
-            let fix = info.fix;
-            if (keySize !== undefined && algorithm.startsWith("RSA") && keySize < 2048) {
-                title = `RSA-${keySize} is weak today and breakable by quantum computers`;
-                severity = "high";
-                risk = "weak-now";
-                fix = "Use 3072-bit keys or larger now, then plan the move to post-quantum methods.";
-            }
-            findings.push({
-                kind: "crypto",
-                ruleId: rule.id,
-                title,
-                algorithm,
-                primitive: info.primitive,
-                risk,
-                severity,
-                file: path,
-                line: lineNo,
-                snippet: trimSnippet(raw),
-                fix,
-                keySize,
-            });
         }
     }
+    settleDerived(findings, derived);
+    if (ctx.onDerived)
+        for (const [f, how] of derived)
+            if (how.sources?.length && findings.includes(f))
+                ctx.onDerived(f, how.sources);
+    // Certificates and public keys committed as PEM, read for their real algorithm and size.
+    if (!TEST_PATH.test(path) && !EXAMPLE_PATH.test(path) && !EXAMPLE_FILE.test(path) && !DOC_FILE.test(path))
+        findings.push(...findPem(path, lines).findings);
+    joinJwk(findings, lang, lines);
     // Infrastructure config: test fixtures and examples are written to be wrong or to show options.
     if (!TEST_PATH.test(path) && !EXAMPLE_PATH.test(path))
         findings.push(...scanInfra(path, lines));
     return dedupe(findings);
+}
+const IMPORT_LINE = {
+    python: /^\s*(?:from\s+[\w.]+\s+)?import\s+[\w.*(]/,
+    java: /^\s*import\s+(?:static\s+)?[\w.*]+\s*;?\s*$/,
+    go: /^\s*import\s+(?:[\w.]+\s+)?"[\w./-]+"\s*$/,
+};
+/** The lines inside Go's import ( ... ) blocks and Python's from x import ( ... ). */
+function importBlockLines(lang, code) {
+    const out = new Set();
+    const open = lang === "go" ? /^\s*import\s*\(\s*$/ : lang === "python" ? /^\s*from\s+[\w.]+\s+import\s*\(\s*$/ : null;
+    if (!open)
+        return out;
+    for (let i = 0; i < code.length; i++) {
+        if (!open.test(code[i]))
+            continue;
+        for (let j = i + 1; j < code.length && !/^\s*\)/.test(code[j]); j++)
+            out.add(j);
+    }
+    return out;
+}
+const GLOBAL = new WeakMap();
+/** Every match of a pattern on a line, at most four. */
+function matchesOf(text, pattern) {
+    const first = text.match(pattern);
+    if (!first)
+        return [];
+    let g = GLOBAL.get(pattern);
+    if (!g)
+        GLOBAL.set(pattern, (g = new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : pattern.flags + "g")));
+    const out = [first];
+    g.lastIndex = (first.index ?? 0) + Math.max(1, first[0].length);
+    for (let m = g.exec(text); m; m = g.exec(text)) {
+        if (m[0].length === 0)
+            g.lastIndex++;
+        out.push(m);
+        if (out.length === 4)
+            break;
+    }
+    return out;
+}
+function innermost(scopes, idx) {
+    let best;
+    for (const s of scopes)
+        if (s.start <= idx && idx <= s.end && (!best || s.end - s.start < best.end - best.start))
+            best = s;
+    return best;
+}
+/** Every way to pick one value per parameter, at most 16. */
+function combos(lists) {
+    let out = [[]];
+    for (const l of lists) {
+        const next = [];
+        for (const c of out)
+            for (const k of l)
+                if (next.length < 16)
+                    next.push([...c, k]);
+        out = next;
+    }
+    return out;
+}
+/** An RSA key under 2048 bits is weak today, not only later. */
+function withKeySize(f) {
+    if (f.keySize !== undefined && f.algorithm.startsWith("RSA") && f.keySize < 2048) {
+        f.title = `RSA-${f.keySize} is weak today and breakable by quantum computers`;
+        f.severity = "high";
+        f.risk = "weak-now";
+        f.fix = "Use 3072-bit keys or larger now, then plan the move to post-quantum methods.";
+    }
+    return f;
+}
+/** Give a finding the key size or curve that a fuller reading of the code found. */
+function refine(f, from) {
+    let changed = false;
+    if (f.keySize === undefined && from.keySize !== undefined) {
+        f.keySize = from.keySize;
+        withKeySize(f);
+        changed = true;
+    }
+    if (!f.curve && from.curve) {
+        f.curve = from.curve;
+        changed = true;
+    }
+    if (changed && from.via && !f.via)
+        f.via = from.via;
+}
+/**
+ * One use counts once. A finding from a filled-in constant goes when the constant's own line was
+ * already reported for the same algorithm; one from a joined call goes when a line inside the call
+ * was, and hands that finding its key size or curve.
+ */
+function settleDerived(findings, derived) {
+    if (!derived.size)
+        return;
+    const plain = findings.filter((f) => f.kind === "crypto" && !derived.has(f));
+    const drop = new Set();
+    for (const [d, how] of derived) {
+        if (how.from.some((line) => plain.some((p) => p.line === line && p.algorithm === d.algorithm))) {
+            drop.add(d);
+            continue;
+        }
+        if (how.span) {
+            const [a, b] = how.span;
+            const inside = plain.find((p) => p.line > a && p.line <= b && p.algorithm === d.algorithm);
+            if (inside) {
+                refine(inside, d);
+                drop.add(d);
+            }
+        }
+    }
+    for (let i = findings.length - 1; i >= 0; i--)
+        if (drop.has(findings[i]))
+            findings.splice(i, 1);
 }
 // Words that say a hash is not protecting anything.
 const HASH_NOT_SECURITY = /nosec|NOSONAR|noqa|usedforsecurity|e-?tag|cache|checksum|\bcrc|dedup|uuid|gravatar|content[-_]?md5|shard|partition|consistent.?hash|file.?hash|hash.?file|filename|file.?name|\bgit\b|identicon|colou?r/i;
@@ -170,11 +418,58 @@ function hasKeyMaterial(line, next) {
         return true;
     return next !== undefined && KEY_BODY.test(next.text.trim().replace(/^["']|["',]$/g, ""));
 }
+/**
+ * A JSON Web Key spread over several lines gives its kty and its crv on different lines. Keep the kty
+ * finding, give it the curve, and drop the crv one, so one key counts once.
+ */
+function joinJwk(findings, lang, lines) {
+    if (lang === null)
+        return;
+    const kty = findings.filter((f) => f.ruleId === "jwk-kty" || f.ruleId === "js-jwk-kty");
+    if (!kty.length)
+        return;
+    // "use": "enc" or an encryption alg can sit on another line of the same key object.
+    for (const k of kty) {
+        if (k.algorithm !== "RSA signature" && k.algorithm !== "EC")
+            continue;
+        const at = lines.findIndex((l) => l.no === k.line);
+        if (at < 0)
+            continue;
+        let from = at;
+        while (from > 0 && at - from < 12 && !lines[from].text.includes("{"))
+            from--;
+        let to = at;
+        while (to < lines.length - 1 && to - at < 12 && !lines[to].text.includes("}"))
+            to++;
+        const obj = lines.slice(from, to + 1).map((l) => l.text).join("\n");
+        if (!/["']?use["']?\s*:\s*["']enc["']|["']?alg["']?\s*:\s*["'](?:RSA-OAEP|RSA1_5|ECDH-ES)/.test(obj))
+            continue;
+        const algorithm = k.algorithm === "EC" ? "ECDH" : "RSA encryption";
+        const info = ALGORITHMS[algorithm];
+        Object.assign(k, { algorithm, primitive: info.primitive, severity: info.severity, fix: info.fix, title: `${algorithm} is breakable by quantum computers` });
+    }
+    for (let i = findings.length - 1; i >= 0; i--) {
+        const c = findings[i];
+        if (c.ruleId !== "jwk-crv" && c.ruleId !== "js-jwk-crv")
+            continue;
+        const k = kty.filter((f) => Math.abs(f.line - c.line) <= 6).sort((a, b) => Math.abs(a.line - c.line) - Math.abs(b.line - c.line))[0];
+        if (!k)
+            continue;
+        if (!k.curve && c.curve)
+            k.curve = c.curve;
+        // An OKP key's curve says which algorithm it is.
+        if (/^(Ed25519|Ed448|X25519|X448)$/.test(c.algorithm) && k.algorithm !== c.algorithm && /^(Ed25519|X25519)$/.test(k.algorithm)) {
+            const info = ALGORITHMS[c.algorithm];
+            Object.assign(k, { algorithm: c.algorithm, primitive: info.primitive, severity: info.severity, fix: info.fix, title: `${c.algorithm} is breakable by quantum computers` });
+        }
+        findings.splice(i, 1);
+    }
+}
 // Two rules can hit the same line for the same algorithm; keep one.
 function dedupe(findings) {
     const seen = new Set();
     return findings.filter((f) => {
-        const k = `${f.file}:${f.line}:${f.kind}:${f.algorithm}`;
+        const k = `${f.file}:${f.line}:${f.kind}:${f.algorithm}:${f.material?.subject ?? ""}`;
         if (seen.has(k))
             return false;
         seen.add(k);
@@ -185,20 +480,59 @@ export function scanFiles(files) {
     const findings = [];
     const pqc = [];
     const inventory = [];
+    const libraries = [];
     let filesScanned = 0;
+    // First the project pass: constants imported from other files, values passed into functions.
+    const prepared = new Map();
+    const forProject = [];
+    for (const f of files) {
+        if (!shouldScan(f.path) || f.content.includes("\u0000") || isInventoryDocument(f.path, f.content) || !PROJECT_FILE.test(f.path))
+            continue;
+        const lines = f.content.split(/\r?\n/).map((text, i) => ({ no: i + 1, text }));
+        const prep = prepareLines(f.path, lines);
+        prepared.set(f.path, prep);
+        forProject.push({ path: f.path, code: prep.codeLines, consts: prep.consts, sideline: TEST_PATH.test(f.path) || EXAMPLE_PATH.test(f.path) || EXAMPLE_FILE.test(f.path) || TYPES_FILE.test(f.path) });
+    }
+    const project = forProject.length ? projectContext(forProject, goModules(files)) : new Map();
+    const derivedAt = [];
     for (const f of files) {
         if (!shouldScan(f.path))
             continue;
         filesScanned++;
-        findings.push(...scanFile(f.path, f.content, f.onlyLines));
+        if (isInventoryDocument(f.path, f.content))
+            continue;
+        const prep = prepared.get(f.path);
+        if (prep) {
+            prepared.delete(f.path);
+            const lines = f.content.split(/\r?\n/).map((text, i) => ({ no: i + 1, text }));
+            const found = scanLines(f.path, lines, { prepared: prep, project: project.get(f.path), onDerived: (d, sources) => derivedAt.push({ f: d, sources }) });
+            findings.push(...(f.onlyLines ? found.filter((x) => f.onlyLines.has(x.line)) : found));
+        }
+        else
+            findings.push(...scanFile(f.path, f.content, f.onlyLines));
         // Post-quantum use only counts in code that ships, like the problems do.
         if (!TEST_PATH.test(f.path) && !EXAMPLE_PATH.test(f.path)) {
             pqc.push(...findPqc(f.path, f.content));
-            inventory.push(...findInventory(f.path, f.content).filter((i) => !f.onlyLines || f.onlyLines.has(i.line)));
+            const keep = (i) => !f.onlyLines || f.onlyLines.has(i.line);
+            libraries.push(...findLibraries(f.path, f.content).filter(keep));
+            inventory.push(...findInventory(f.path, f.content).filter(keep));
+            if (!EXAMPLE_FILE.test(f.path) && !DOC_FILE.test(f.path) && !f.content.includes("\u0000") && (f.content.includes("-----BEGIN ") || f.content.includes("x5c"))) {
+                inventory.push(...findPem(f.path, f.content.split(/\r?\n/).map((text, i) => ({ no: i + 1, text }))).inventory.filter(keep));
+            }
         }
     }
-    return { findings, filesScanned, pqc, inventory };
+    // One use counts once: a value already reported where it is set, or at the call that passes it, isn't reported again.
+    if (derivedAt.length) {
+        const isDerived = new Set(derivedAt.map((d) => d.f));
+        const at = new Set(findings.filter((f) => f.kind === "crypto" && !isDerived.has(f)).map((f) => `${f.file}:${f.line}:${f.algorithm}`));
+        const drop = new Set(derivedAt.filter((d) => d.sources.some((s) => at.has(`${s.file}:${s.line}:${d.f.algorithm}`))).map((d) => d.f));
+        if (drop.size)
+            return { findings: findings.filter((f) => !drop.has(f)), filesScanned, pqc, inventory, libraries };
+    }
+    return { findings, filesScanned, pqc, inventory, libraries };
 }
+// Languages the project pass reads.
+const PROJECT_FILE = /\.(py|pyw|js|mjs|cjs|jsx|ts|mts|cts|tsx|go|java|kt|kts|cs|c|cc|cpp|cxx|h|hh|hpp|m|mm)$/i;
 /** Parse a unified diff patch (GitHub's `patch` field) into the added lines of the new file. */
 export function patchAddedLines(patch) {
     const out = [];

@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.6.0
+
+- **Traces values across files and into functions.** A constant set in one file and imported into another is followed to where it's used, in Python, JavaScript and TypeScript, Go, Java, Kotlin, Scala and C#. A value passed into a function is followed to the call inside it, up to three calls deep, including default arguments. Calls from tests, examples and docs don't count. Each traced finding lists the lines it came through, in the text report, as SARIF related locations and code flows, and as SonarQube secondary locations.
+- **Your own policy.** A `.quantum-scan.yml` file, or `--policy <file>`, sets denied algorithms, minimum key sizes, exceptions with a reason and an expiry date, and severity overrides. `--fail-on policy` (or `fail: true`) fails CI on a break. Expired and unused exceptions are reported. Never changes the grade.
+- **`quantum-scan diff`.** Compares two CycloneDX CBOMs and lists what was added, removed or changed. `--fail-on new-risk` fails only when something weak or quantum-breakable was added or got worse.
+- **SonarQube output.** `--format sonar` writes SonarQube's generic external issue format, for `sonar.externalIssuesReportPaths`.
+- **`quantum-scan image`.** Scans a container image saved with `docker save` or `podman save`, an OCI layout, or an unpacked root filesystem, offline. Lists system encryption packages (OpenSSL, OpenSSH, Java, Go and others) with whether they can do post-quantum key exchange, reads the Go version and modules of Go programs in the image, checks sshd, OpenSSL and web server settings, and finds keys and passwords in any layer and in `ENV` build history.
+- **Reads code structure.** Constants are followed to where they're used, calls spread over several lines are read as one, Python import aliases are followed, and one line that names two algorithms reports both. Import lines, type names and regular expression literals no longer count as uses.
+- **More rules.** Go key parsing and x509 signature choices, SSH host key and key exchange lists in Go, weak Go TLS cipher suites, old TLS versions requested in Java and Kotlin, node-rsa, pyOpenSSL, and SHA-1 through Web Crypto. Certificate checks turned off in application code (`InsecureSkipVerify`, `rejectUnauthorized: false`, `verify=False`, trust-all host name verifiers) are flagged, unless the line carries a `nosec`-style marker.
+- **Fewer false positives on real code.** Integration test `suites/` folders and shared test resource folders are test code; plain settings in Kubernetes Secret data, database table names, contract addresses and ORM `Account.create()` calls are no longer reported. A Go TLS curve list without ML-KEM is now reported as a key exchange setting, like the same list in nginx or Java.
+- **Published accuracy.** `npm run bench` scores a labeled corpus of 104 findings (100% precision, 98.1% recall); `npm run bench:real` checks every finding on 14 public repositories at pinned commits against hand labels (94.6% precision). Method and caveats in `docs/ACCURACY.md`.
+- **Signed releases.** The package, an SBOM and the built Action files get Sigstore build provenance on every release, alongside npm provenance, and the release checks the committed `dist/` matches a fresh build. How to check them: `docs/VERIFYING.md`.
+
+- **Reads keys and certificates.** PEM certificates, certificate requests and public keys in your files (also inside JSON, code strings and JWKS `x5c`) are read for their real algorithm, curve and key size. A certificate signed with SHA-1 or MD5 is flagged as weak now. Private keys are still treated as leaked secrets and never parsed.
+- **JSON Web Keys and Ethereum signatures.** Finds JWKs in JSON and config with their curve, JOSE algorithm settings, and EIP-712, EIP-2612 permit, EIP-3009 and `ecrecover` signing in JavaScript, Python, Java, Go and Solidity, all on secp256k1. Lists that deny an algorithm no longer count as using it.
+- **TLS key exchange settings.** Group and curve lists without ML-KEM in nginx, Apache, HAProxy, Caddy, OpenSSL, Envoy, Traefik, Node and Java, and AWS load balancer policies without `-PQ-`, are flagged with the setting to use.
+- **`quantum-scan tls`.** A quick check of hosts you name: whether TLS agrees hybrid ML-KEM key exchange, and what key the certificate has. `--require-pq` for CI.
+- **LMS and XMSS parameter sets.** Sets that SP 800-208 doesn't approve, and SHA-256 sets where SHAKE256 gives more margin, are listed as worth a look. They don't change the grade.
+- **Richer CBOM.** Certificates and public keys are their own assets with subject, issuer, dates and signature algorithm. Curves and classical security levels are listed.
+- **`--baseline` and `--fail-on increase`.** Compare with an earlier CBOM or JSON run and fail CI only when quantum-breakable use goes up.
+- UTF-16 files are read. CycloneDX and SARIF files in the repository are no longer scanned as code.
+- New community rules: Solidity `ecrecover` and EIP-712, OpenSSL X25519 and DH in C, PHP sodium, Rust `k256` and `p256`.
+- **Encryption libraries from package manifests.** npm, PyPI, Go, Maven and Gradle, Cargo, RubyGems, Composer and NuGet manifests are read for JWT, JOSE, TLS, SSH, wallet and post-quantum libraries. Each is listed with what it offers, in the text summary, `--format json` and the CBOM (as library components with package URLs). Never changes the grade.
+- **Trailing comments are left out.** `# was RS256` after code no longer counts as RSA, and a comment that mentions ML-KEM no longer counts as post-quantum use in the score.
+- **Wallet addresses** in code and settings are listed in the inventory to check, not as findings.
+- **SSH in the quick check.** `quantum-scan tls ssh://host` reads what an SSH server offers before login and says whether it has a quantum-safe key exchange.
+- **CNSA 2.0 profile.** `--profile cnsa2` lists what the suite rules out (AES-128, SHA-256, ML-KEM-512/768, ML-DSA-44/65, SLH-DSA, XMSS^MT, ChaCha20). `--fail-on profile` for CI.
+- Every CI run now checks the CBOM against the official CycloneDX 1.6 schema.
+
 ## 0.5.0
 
 - **Live cloud account checks.** `quantum-scan cloud --provider aws` reads your AWS account's encryption settings: KMS key types, ACM certificates, Application, Network and Classic Load Balancer TLS policies (including whether key exchange is post-quantum) and CloudFront minimum TLS versions. `--provider azure` reads Key Vault keys and certificates, and `--provider gcp` reads Cloud KMS keys. It runs through the provider's own command line tool and the sign-in already on your machine, makes only list, describe, get and show calls from a fixed list, and never changes anything, uses a key, reads secrets or handles credentials. Writes the same findings, CBOM, SARIF and migration plan as `map`. The read-only permissions it needs are in the README.

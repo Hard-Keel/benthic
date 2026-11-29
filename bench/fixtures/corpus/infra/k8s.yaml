@@ -1,0 +1,30 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: billing-tls
+spec:
+  secretName: billing-tls
+  privateKey:
+    algorithm: ECDSA  # expect: ECC
+    size: 256
+  dnsNames:
+    - billing.example.com
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: billing-db
+type: Opaque
+stringData:
+  host: db.internal
+  port: "5432"
+  username: billing
+  password: Tq9wE4rYu7Io2pAs  # expect: SECRET
+---
+apiVersion: v1
+kind: Config
+clusters:
+  - name: staging
+    cluster:
+      server: https://10.0.0.1:6443
+      insecure-skip-tls-verify: true  # expect: CONFIG

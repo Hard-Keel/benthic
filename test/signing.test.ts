@@ -22,7 +22,7 @@ test("js: signing and key encryption the way JWT and auth libraries write it", (
   ].join("\n");
   assert.deepEqual(algs("lib/sign.js", src), [
     "RSA signature@1", "RSA signature@2", "ECDSA@3", "RSA encryption@4",
-    "RSA signature@5", "RSA encryption@6", "ECDH@7", "EC@8", "ECDSA@9", "ECDSA@10", "Ed25519@11",
+    "RSA signature@5", "ECDSA@5", "RSA encryption@6", "ECDH@7", "EC@8", "ECDSA@9", "ECDSA@10", "Ed25519@11",
   ]);
 });
 

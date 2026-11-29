@@ -1,6 +1,8 @@
 // Detects post-quantum encryption already in use (ML-KEM, ML-DSA, SLH-DSA, FN-DSA, hybrids).
 // Used only by the readiness score, to credit migration work. Never reported as a problem.
 
+import { COMMENT_LINE, stripTrailingComment } from "./comments.ts";
+
 export interface PqcSignal {
   algorithm: string; // e.g. "ML-KEM", "Hybrid X25519 + ML-KEM-768"
   use: "key-establishment" | "signature";
@@ -33,8 +35,9 @@ export function findPqc(path: string, content: string): PqcSignal[] {
   const out: PqcSignal[] = [];
   const lines = content.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
-    const text = lines[i];
-    if (text.length > 2000) continue;
+    // A comment that names ML-KEM is a plan, not use.
+    if (lines[i].length > 2000 || COMMENT_LINE.test(lines[i])) continue;
+    const text = stripTrailingComment(lines[i], path);
     for (const r of PQC_RULES) {
       if (r.pattern.test(text)) {
         out.push({ algorithm: r.algorithm, use: r.use, file: path, line: i + 1 });

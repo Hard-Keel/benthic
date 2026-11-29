@@ -1,6 +1,13 @@
-# Publishes @hardkeel/quantum-scan to npm when a version tag (v1.2.3) is pushed.
-# No npm token: npm trusts this workflow through GitHub's OpenID Connect (trusted publishing),
-# and adds a provenance statement that links the package to this repository and commit.
+# Publishes @hardkeel/quantum-scan to npm when a version tag (v1.2.3) is pushed, signs what it
+# built, and attaches the signed files to the GitHub release for that tag.
+#
+# Nothing here costs money or holds a long-lived secret:
+# - npm trusts this workflow through GitHub's OpenID Connect (trusted publishing) and adds a
+#   provenance statement linking the package to this repository and commit.
+# - The package, its SBOM and the built Action files get build provenance signed with Sigstore
+#   (keyless: a short-lived certificate tied to this workflow run, logged in a public
+#   transparency log). Check them with `gh attestation verify`; see docs/VERIFYING.md.
+#
 # One-time setup on npmjs.com: package settings, Trusted Publisher, GitHub Actions,
 # organization Hard-Keel, repository quantum-scan-cli, workflow release.yml, environment npm.
 name: release
@@ -9,7 +16,6 @@ on:
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
 permissions:
   contents: read
-  id-token: write
 concurrency:
   group: release
   cancel-in-progress: false
@@ -17,9 +23,15 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     environment: npm
+    permissions:
+      contents: write # create the GitHub release and attach files to it
+      id-token: write # npm trusted publishing and Sigstore signing
+      attestations: write # store the signed provenance with the repository
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
@@ -33,6 +45,44 @@ jobs:
       - run: npm install --no-audit --no-fund
       - run: npm run typecheck
       - run: npm test
+      - run: npm run bench
       - run: npm run build
+      - name: Built files match the committed Action
+        run: git diff --exit-code -- dist
       - run: node dist/cli.js --version
-      - run: npm publish --access public
+      - name: Package, SBOM and checksums
+        run: |
+          mkdir release
+          npm pack --pack-destination release
+          npm sbom --sbom-format cyclonedx --omit dev > release/sbom.cdx.json
+          cd release && sha256sum -- *.tgz sbom.cdx.json > SHA256SUMS && cat SHA256SUMS
+      - name: Sign the package and SBOM (build provenance)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: release/SHA256SUMS
+      - name: Sign the built Action files (build provenance)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: "dist/**/*.js"
+      - name: Bind the SBOM to the package
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: "release/*.tgz"
+          sbom-path: release/sbom.cdx.json
+      - name: Check the signatures before publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for f in release/*.tgz release/sbom.cdx.json dist/cli.js; do
+            gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+          done
+      # Publish the exact file that was signed.
+      - run: npm publish release/*.tgz --access public
+      - name: Attach the signed files to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+          fi
+          gh release upload "$GITHUB_REF_NAME" release/*.tgz release/sbom.cdx.json release/SHA256SUMS --clobber
