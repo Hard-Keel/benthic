@@ -77,7 +77,7 @@ jobs:
             gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
           done
       # Publish the exact file that was signed.
-      - run: npm publish release/*.tgz --access public
+      - run: npm publish ./release/*.tgz --access public
       - name: Attach the signed files to the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
