@@ -297,7 +297,7 @@ Each break of the policy is listed with its file and line. An exception past its
 quantum-scan diff before.cbom.json after.cbom.json
 ```
 
-Lists the encryption methods and libraries added, removed and changed (risk, version, properties or where they're used) between two CycloneDX CBOMs, from this tool or any other. Add `--format json` for the full result, and `--fail-on added,removed,changed,new-risk` to fail CI. `new-risk` fails only when something weak or quantum-breakable was added or got worse.
+Lists the encryption methods and libraries added, removed and changed (risk, version, properties or where they're used) between two CycloneDX CBOMs, from this tool or any other. Assets are matched on their OID plus parameter set or curve, so two tools that name the same algorithm differently (`ML-DSA-65` and `ML-DSA (FIPS 204)`) still line up; names are only compared when an asset has no OID. Between two tools, a field only one of them writes isn't counted as a change. Add `--format json` for the full result, and `--fail-on added,removed,changed,new-risk` to fail CI. `new-risk` fails only when something weak or quantum-breakable was added or got worse.
 
 ## How findings are traced
 
@@ -315,12 +315,15 @@ In SARIF the same lines are related locations and a code flow, and in SonarQube 
 
 We share anonymized, aggregated usage stats about how our checks perform and what kinds of encryption they find, to improve our products. It never includes your code, keys, files, server names, IP addresses or company name. You can turn this off at any time, or run fully offline.
 
+**In CI pipelines nothing is sent.** When `CI` or `GITHUB_ACTIONS` is set, the scan makes no outbound call unless you turn sharing on with `QUANTUM_SCAN_SHARING=on`. A build that must not call out to anything it hasn't approved can run the scan as is.
+
 Everything is rounded into bands and tied to a random ID that links to nothing. Industry and company size are optional, and asked once. To see exactly what a run sends, run `quantum-scan config show-shared`. Details: [hardkeel.com/privacy](https://hardkeel.com/privacy/).
 
 | Command | What it does |
 | --- | --- |
 | `quantum-scan config show-shared` | Shows exactly what the last run sent, or would have sent |
 | `quantum-scan config sharing off` | Turns sharing off (or set `QUANTUM_SCAN_SHARING=off`) |
+| `QUANTUM_SCAN_SHARING=on` | Turns sharing on in a CI pipeline, where it is off by default |
 | `--offline` | Sends nothing at all (or set `QUANTUM_SCAN_OFFLINE=1`, or `quantum-scan config offline on`) |
 
 `DO_NOT_TRACK=1` is respected too.
@@ -365,7 +368,7 @@ SARIF and CycloneDX output are checked against the official SARIF 2.1.0 and Cycl
     sarif_file: quantum-scan.sarif
 ```
 
-The migration report goes to the job summary. Code scanning results need a public repository or GitHub Advanced Security, and the job needs `security-events: write`. A complete workflow, with a weekly scan and the encryption inventory saved as an artifact, is in [docs/examples/code-scanning.yml](docs/examples/code-scanning.yml). To send nothing from your pipeline, set `QUANTUM_SCAN_SHARING: off` in the job's `env`.
+The migration report goes to the job summary. Code scanning results need a public repository or GitHub Advanced Security, and the job needs `security-events: write`. A complete workflow, with a weekly scan and the encryption inventory saved as an artifact, is in [docs/examples/code-scanning.yml](docs/examples/code-scanning.yml). Nothing is sent from a pipeline unless you set `QUANTUM_SCAN_SHARING: on` in the job's `env`.
 
 ## Contributing rules
 

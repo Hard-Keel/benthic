@@ -2,6 +2,11 @@
 // checked against a fixed list, so nothing taken from the scanned code or systems can reach us.
 // What is sent is exactly what buildPayload returns; `quantum-scan config show-shared` prints it.
 import { ALGORITHMS } from "./rules.js";
+/** Whether this run is in an automated pipeline: GitHub Actions, or any CI system that sets CI. */
+export function inCi(env = process.env) {
+    const off = /^(0|false|no|off)$/i;
+    return Boolean((env.CI && !off.test(env.CI)) || (env.GITHUB_ACTIONS && !off.test(env.GITHUB_ACTIONS)));
+}
 export const SHARE_URL = "https://scan.hardkeel.com/v1/share";
 export const PAYLOAD_VERSION = 1;
 export const BANDS = ["1", "2-5", "6-20", "21-100", "100+"];
@@ -64,7 +69,7 @@ export function buildPayload(facts, s, toolVersion, env = process.env, platform 
         id: s.id,
         tool: /^\d+\.\d+\.\d+$/.test(toolVersion) ? toolVersion : "0.0.0",
         os: platform === "linux" || platform === "darwin" || platform === "win32" ? platform : "other",
-        ci: Boolean(env.CI || env.GITHUB_ACTIONS),
+        ci: inCi(env),
         command: facts.command,
         areas: AREAS.filter((a) => facts.areas.includes(a)),
         rules: bandMap(facts.rules, ruleOk),

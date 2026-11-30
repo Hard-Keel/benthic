@@ -5,6 +5,12 @@
 import { ALGORITHMS } from "./rules.ts";
 import type { Industry, Settings, Size } from "./share-config.ts";
 
+/** Whether this run is in an automated pipeline: GitHub Actions, or any CI system that sets CI. */
+export function inCi(env: NodeJS.ProcessEnv = process.env): boolean {
+  const off = /^(0|false|no|off)$/i;
+  return Boolean((env.CI && !off.test(env.CI)) || (env.GITHUB_ACTIONS && !off.test(env.GITHUB_ACTIONS)));
+}
+
 export const SHARE_URL = "https://scan.hardkeel.com/v1/share";
 export const PAYLOAD_VERSION = 1;
 
@@ -103,7 +109,7 @@ export function buildPayload(facts: RunFacts, s: Settings, toolVersion: string, 
     id: s.id,
     tool: /^\d+\.\d+\.\d+$/.test(toolVersion) ? toolVersion : "0.0.0",
     os: platform === "linux" || platform === "darwin" || platform === "win32" ? platform : "other",
-    ci: Boolean(env.CI || env.GITHUB_ACTIONS),
+    ci: inCi(env),
     command: facts.command,
     areas: AREAS.filter((a) => facts.areas.includes(a)),
     rules: bandMap(facts.rules, ruleOk),

@@ -24,8 +24,6 @@ jobs:
         id: scan
         with:
           fail-on: secret,weak-now,exposed
-        env:
-          QUANTUM_SCAN_SHARING: off # optional: send nothing from the pipeline
 
       - uses: github/codeql-action/upload-sarif@v3
         if: always()

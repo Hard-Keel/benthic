@@ -7,6 +7,9 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { inCi } from "./share.ts";
+
+export { inCi };
 
 export const INDUSTRIES = [
   "finance",
@@ -99,13 +102,19 @@ export function folderKey(folder: string): string {
   return createHash("sha256").update(resolve(folder)).digest("hex").slice(0, 16);
 }
 
-export type SharingReason = "on" | "off" | "offline" | "env-off" | "do-not-track";
+export type SharingReason = "on" | "off" | "offline" | "env-off" | "do-not-track" | "ci";
 
-/** Whether this run may send its summary, and why not. */
+const FALSE = /^(0|false|no|off)$/i;
+
+/**
+ * Whether this run may send its summary, and why not. In a pipeline nothing is sent unless
+ * QUANTUM_SCAN_SHARING=on turns it on: an outbound call nobody approved can block a build's sign-off.
+ */
 export function sharingState(s: Settings, opts: { offline?: boolean }, env: NodeJS.ProcessEnv = process.env): SharingReason {
   if (opts.offline || s.offline || /^(1|true|yes|on)$/i.test(env.QUANTUM_SCAN_OFFLINE ?? "")) return "offline";
-  if (/^(0|false|no|off)$/i.test(env.QUANTUM_SCAN_SHARING ?? "")) return "env-off";
+  if (FALSE.test(env.QUANTUM_SCAN_SHARING ?? "")) return "env-off";
   if (env.DO_NOT_TRACK && env.DO_NOT_TRACK !== "0") return "do-not-track";
+  if (inCi(env) && !/^(1|true|yes|on)$/i.test(env.QUANTUM_SCAN_SHARING ?? "")) return "ci";
   return s.sharing === "off" ? "off" : "on";
 }
 
@@ -115,18 +124,18 @@ It never includes your code, keys, files, server names, IP addresses or company 
 
   See what's sent:      quantum-scan config show-shared
   Turn it off:          quantum-scan config sharing off   (or QUANTUM_SCAN_SHARING=off)
+  In CI pipelines:      off unless QUANTUM_SCAN_SHARING=on
   Send nothing at all:  --offline                         (or QUANTUM_SCAN_OFFLINE=1)
   Details:              https://hardkeel.com/privacy/
 `;
 
 /**
- * Prints the notice the first time, before anything is sent. In automated pipelines,
- * where settings may not survive between runs, it prints every run, at the top of the log.
+ * Prints the notice the first time, before anything is sent. In automated pipelines that turned
+ * sharing on, where settings may not survive between runs, it prints every run, at the top of the log.
  */
 export function showNoticeIfNeeded(s: Settings, state: SharingReason, env: NodeJS.ProcessEnv = process.env, write = (t: string) => process.stderr.write(t)): boolean {
   if (state !== "on") return false;
-  const ci = Boolean(env.CI || env.GITHUB_ACTIONS);
-  if (s.noticeShown && !ci) return false;
+  if (s.noticeShown && !inCi(env)) return false;
   write(`\n${NOTICE}\n`);
   s.noticeShown = true;
   return true;

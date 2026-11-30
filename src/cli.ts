@@ -37,7 +37,7 @@ import { buildMapReport, mapHtml, mapText } from "./map-report.ts";
 import { buildMapSarif } from "./map-sarif.ts";
 import { folderKey, INDUSTRIES, loadSettings, saveSettings, settingsPath, sharingState, showNoticeIfNeeded, SIZES, type FolderState, type Industry, type SharingReason, type Settings, type Size } from "./share-config.ts";
 
-export const VERSION = "0.6.0";
+export const VERSION = "0.7.0";
 const APP_URL = "https://github.com/apps/hard-keel-quantum-scan";
 
 const HELP = `Hard Keel Quantum Scan ${VERSION}

@@ -32,7 +32,7 @@ import { rank, toFinding } from "./map-rank.js";
 import { buildMapReport, mapHtml, mapText } from "./map-report.js";
 import { buildMapSarif } from "./map-sarif.js";
 import { folderKey, INDUSTRIES, loadSettings, saveSettings, settingsPath, sharingState, showNoticeIfNeeded, SIZES } from "./share-config.js";
-export const VERSION = "0.6.0";
+export const VERSION = "0.7.0";
 const APP_URL = "https://github.com/apps/hard-keel-quantum-scan";
 const HELP = `Hard Keel Quantum Scan ${VERSION}
 

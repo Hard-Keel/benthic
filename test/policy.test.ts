@@ -152,3 +152,54 @@ test("a property change, like a parameter set, shows as changed", () => {
   const d = diffCbom(readCbom(cbom(768), "a"), readCbom(cbom(512), "b"));
   assert.deepEqual(d.changed[0].changes, [{ field: "algorithmProperties.parameterSetIdentifier", before: "768", after: "512" }]);
 });
+
+test("inventories from two tools match on OID and parameter set, not on names", () => {
+  const ours = buildCbom(
+    [
+      finding({ algorithm: "Ed25519", ruleId: "py-ed25519", primitive: "signature" }),
+      finding({ algorithm: "RSA", keySize: 2048 }),
+      finding({ algorithm: "ECDSA", ruleId: "jwt-alg-name", primitive: "signature", curve: "P-256", hash: "SHA-256" }),
+    ],
+    { repo: "x", toolVersion: "0" },
+    [item({ algorithm: "ML-DSA-65", family: "ML-DSA", primitive: "signature", functions: ["sign", "verify"], keySize: undefined }), item({})],
+  );
+  // Another tool's names for the same things, with the same identifiers.
+  const asset = (name: string, props: Record<string, unknown>) => ({ type: "cryptographic-asset", name, cryptoProperties: { assetType: "algorithm", ...props } });
+  const theirs = {
+    bomFormat: "CycloneDX",
+    specVersion: "1.6",
+    metadata: { tools: { components: [{ name: "example-scanner" }] } },
+    components: [
+      asset("Ed25519 / Ed448 (EdDSA)", { oid: "1.3.101.112", algorithmProperties: { primitive: "signature" } }),
+      asset("RSA (2048-bit)", { oid: "1.2.840.113549.1.1.1", algorithmProperties: { parameterSetIdentifier: "2048", primitive: "pke" } }),
+      asset("ECDSA", { oid: "1.2.840.10045.4.3.2", algorithmProperties: { curve: "secp256r1", primitive: "signature" } }),
+      asset("ML-DSA (FIPS 204)", { oid: "2.16.840.1.101.3.4.3.18", algorithmProperties: { parameterSetIdentifier: "65", primitive: "signature" } }),
+      asset("AES 128 GCM", { algorithmProperties: { primitive: "ae" } }),
+      asset("X25519", { oid: "1.3.101.110", algorithmProperties: { primitive: "key-agree" } }),
+    ],
+  };
+  const d = diffCbom(readCbom(JSON.stringify(theirs), "theirs"), readCbom(JSON.stringify(ours), "ours"));
+  assert.deepEqual(d.added.map((x) => x.name), []);
+  assert.deepEqual(d.removed.map((x) => x.name), ["X25519"]);
+  assert.equal(d.changed.length + d.unchanged, 5);
+  // A field only one tool writes isn't a change; the risk ours adds isn't either.
+  for (const c of d.changed) assert.deepEqual(c.changes.filter((x) => x.before === undefined || x.after === undefined), []);
+  assert.match(cbomDiffText(d), /was "ML-DSA \(FIPS 204\)"|5 the same/);
+});
+
+test("an ECDSA signature names its signature OID only when the code fixes the hash", () => {
+  const cbom = (fs: Finding[]) => buildCbom(fs, { repo: "x", toolVersion: "0" }).components.find((c) => c.name.startsWith("ECDSA"))!.cryptoProperties as { oid?: string };
+  const ecdsa = (over: Partial<Finding>) => finding({ algorithm: "ECDSA", ruleId: "jwt-alg-name", primitive: "signature", curve: "P-384", ...over });
+  assert.equal(cbom([ecdsa({ hash: "SHA-384" })]).oid, "1.2.840.10045.4.3.3");
+  assert.equal(cbom([ecdsa({})]).oid, "1.2.840.10045.2.1");
+  assert.equal(cbom([ecdsa({ hash: "SHA-384" }), ecdsa({ file: "src/c.py" })]).oid, "1.2.840.10045.2.1");
+});
+
+test("two assets that could each be either stay apart", () => {
+  const asset = (name: string, oid?: string) => ({ type: "cryptographic-asset", name, cryptoProperties: { assetType: "algorithm", ...(oid ? { oid } : {}) } });
+  const doc = (cs: unknown[]) => JSON.stringify({ bomFormat: "CycloneDX", components: cs });
+  // Their RSA has no key size; ours has two. Neither is matched by a guess.
+  const d = diffCbom(readCbom(doc([asset("RSA", "1.2.840.113549.1.1.1")]), "a"), readCbom(doc([asset("RSA-2048", "1.2.840.113549.1.1.1"), asset("RSA-4096", "1.2.840.113549.1.1.1")]), "b"));
+  assert.equal(d.added.length, 2);
+  assert.equal(d.removed.length, 1);
+});

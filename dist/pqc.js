@@ -1,6 +1,7 @@
 // Detects post-quantum encryption already in use (ML-KEM, ML-DSA, SLH-DSA, FN-DSA, hybrids).
 // Used only by the readiness score, to credit migration work. Never reported as a problem.
 import { COMMENT_LINE, stripTrailingComment } from "./comments.js";
+import { inDetectionTable, inProse, isTranslationFile } from "./prose.js";
 // Order matters: the first rule that matches a line wins, so hybrids come before plain ML-KEM.
 const PQC_RULES = [
     { pattern: /\b(?:X25519|SecP256r1|SecP384r1)[-_]?MLKEM[-_]?(?:768|1024)\b|\bX25519Kyber768\b/i, algorithm: "Hybrid ML-KEM key exchange", use: "key-establishment" },
@@ -18,13 +19,19 @@ export function findPqc(path, content) {
         return [];
     const out = [];
     const lines = content.split(/\r?\n/);
+    // A translation catalog or a detection table names ML-KEM; it doesn't use it.
+    if (isTranslationFile(path, lines))
+        return [];
     for (let i = 0; i < lines.length; i++) {
         // A comment that names ML-KEM is a plan, not use.
         if (lines[i].length > 2000 || COMMENT_LINE.test(lines[i]))
             continue;
+        if (inDetectionTable(lines, i))
+            continue;
         const text = stripTrailingComment(lines[i], path);
         for (const r of PQC_RULES) {
-            if (r.pattern.test(text)) {
+            const m = text.match(r.pattern);
+            if (m && !inProse(text, m.index ?? 0, (m.index ?? 0) + m[0].length, path)) {
                 out.push({ algorithm: r.algorithm, use: r.use, file: path, line: i + 1 });
                 break;
             }

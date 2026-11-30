@@ -11,6 +11,7 @@ import { findSecrets, mask } from "./secrets.ts";
 import { findPqc, type PqcSignal } from "./pqc.ts";
 import { findInventory, type InventoryItem } from "./inventory.ts";
 import { communityRulesFor } from "./community.ts";
+import { LOCALE_PATH, inDetectionTable, inProse, isTranslationFile } from "./prose.ts";
 import type { Finding, ScanResult } from "./types.ts";
 
 const MAX_LINE = 2000;
@@ -20,7 +21,7 @@ const DOC_FILE = /\.(md|mdx|rst|txt|html?|adoc)$/i;
 export const TEST_PATH = /(^|\/)(tests?|suites|__tests__|__snapshots__|testdata|test-data|testing|test[-_]?(?:utils?|helpers?|support|env|suite|fixtures?|resources?|data)|e2e[-_][a-z0-9_-]+|[a-z0-9_-]+[-_]tests?|(?!(?:la|con|at|pro|de)test\/)[a-z0-9]+test|fixtures?|spec|specs|mocks?|e2e|integration(?:[-_]?tests?)?|vectors|test[-_]?vectors|[a-z0-9_]+_vectors)\/|(_test\.go|_test\.py|\.(test|spec)\.[cm]?[jt]sx?)$|(^|\/)test[-_][^/]*$|(^|\/)testing[-_]?utils?\.[a-z]+$|(^|\/)fixtures?\.[cm]?[jt]sx?$/i;
 // Example and tutorial code, which is documentation in code form.
 // Translation files: "password" and "token" there are labels shown to people.
-export const LOCALE_PATH = /(^|\/)(locales?|i18n|l10n|translations?|nls)\/|\.(po|pot|xliff|xlf|ftl|strings)$/i;
+export { LOCALE_PATH } from "./prose.ts";
 // Example settings files (.env.example), API specs and docs-site configs (public search keys).
 export const EXAMPLE_FILE = /\.(example|sample|template|tmpl|dist)$|(^|\/)\.env\.(example|sample|template)|(^|\/)(openapi|swagger)[^/]*\.(ya?ml|json)$|(^|\/)docusaurus\.config\.[cm]?[jt]s$|\.stories\.[cm]?[jt]sx?$|(^|\/)\.secrets\.baseline$/i;
 export const EXAMPLE_PATH = /(^|\/)(docs?_src|docs?|examples?|samples?|tutorials?)\//i;
@@ -113,6 +114,8 @@ export function scanLines(path: string, lines: { no: number; text: string }[], c
   // This file's constants, and the ones it imports from other files (its own win on a clash).
   const consts = ctx.project?.imported.size && !TEST_PATH.test(path) && !TYPES_FILE.test(path) ? new Map([...ctx.project.imported, ...prep.consts]) : prep.consts;
   const scopes = TEST_PATH.test(path) ? [] : (ctx.project?.params ?? []);
+  // A translation catalog is text shown to people: it names algorithms, it doesn't use them.
+  const catalog = isTranslationFile(path, lines.map((l) => l.text));
   // Findings that came from a filled-in constant or a joined call, and what they rest on.
   const derived = new Map<Finding, Derivation>();
 
@@ -125,6 +128,8 @@ export function scanLines(path: string, lines: { no: number; text: string }[], c
      for (const m of matchesOf(code, rule.pattern)) {
       const algorithm = typeof rule.algorithm === "string" ? rule.algorithm : rule.algorithm(m);
       if (!algorithm || seen.has(algorithm)) continue;
+      // A sentence that names it ("Your files are protected with ML-KEM-768") doesn't use it.
+      if (inProse(code, m.index ?? 0, (m.index ?? 0) + m[0].length, path)) continue;
       seen.add(algorithm);
       const info = ALGORITHMS[algorithm];
       if (!info) continue;
@@ -156,6 +161,7 @@ export function scanLines(path: string, lines: { no: number; text: string }[], c
         fix: info.fix,
         keySize,
         ...(curve ? { curve } : {}),
+        ...(detail.hash ? { hash: detail.hash } : {}),
       }));
      }
     }
@@ -216,11 +222,14 @@ export function scanLines(path: string, lines: { no: number; text: string }[], c
     if ((lang === "config" || lang === "any") && deniesOnLine(raw)) continue;
     // Encryption in test code is not what ships, so it stays out of the inventory and the check.
     if (TEST_PATH.test(path)) continue;
+    if (catalog) continue;
     // A comment after the code describes it, and a regular expression only names an algorithm.
     const code = codeLines[idx];
     if (!code.trim()) continue;
     // An import names a module; the code that uses it is what counts.
     if (importBlock.has(idx) || (lang && IMPORT_LINE[lang]?.test(code))) continue;
+    // A detection rule or a finding record: { id: "ecdh", name: "ECDH", severity: "high" } looks for ECDH.
+    if (inDetectionTable(codeLines, idx)) continue;
     const direct = matchCrypto(code, raw, idx);
     findings.push(...direct);
     // The same line with the file's constants filled in: key_size=KEY_BITS, getInstance(TRANSFORM).
@@ -229,7 +238,8 @@ export function scanLines(path: string, lines: { no: number; text: string }[], c
     // A call that runs over several lines, read as one.
     const st = statementAt(codeLines, idx);
     const span: [number, number] | undefined = st && lines[st.lastIdx].no - lineNo === st.lastIdx - idx ? [lineNo, lines[st.lastIdx].no] : undefined;
-    if (st && span) {
+    // A call over several lines is read as one, unless part of it is a detection rule or finding record.
+    if (st && span && !codeLines.slice(idx, st.lastIdx + 1).some((_, k) => inDetectionTable(codeLines, idx + k))) {
       const s2 = substitute(st.text, consts);
       fromSub(s2 ? s2.text : st.text, raw, idx, s2 ? s2.used : [], span);
     }

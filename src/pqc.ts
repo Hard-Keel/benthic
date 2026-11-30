@@ -2,6 +2,7 @@
 // Used only by the readiness score, to credit migration work. Never reported as a problem.
 
 import { COMMENT_LINE, stripTrailingComment } from "./comments.ts";
+import { inDetectionTable, inProse, isTranslationFile } from "./prose.ts";
 
 export interface PqcSignal {
   algorithm: string; // e.g. "ML-KEM", "Hybrid X25519 + ML-KEM-768"
@@ -34,12 +35,16 @@ export function findPqc(path: string, content: string): PqcSignal[] {
   if (!CODE_OR_CONFIG.test(path) || content.includes("\u0000")) return [];
   const out: PqcSignal[] = [];
   const lines = content.split(/\r?\n/);
+  // A translation catalog or a detection table names ML-KEM; it doesn't use it.
+  if (isTranslationFile(path, lines)) return [];
   for (let i = 0; i < lines.length; i++) {
     // A comment that names ML-KEM is a plan, not use.
     if (lines[i].length > 2000 || COMMENT_LINE.test(lines[i])) continue;
+    if (inDetectionTable(lines, i)) continue;
     const text = stripTrailingComment(lines[i], path);
     for (const r of PQC_RULES) {
-      if (r.pattern.test(text)) {
+      const m = text.match(r.pattern);
+      if (m && !inProse(text, m.index ?? 0, (m.index ?? 0) + m[0].length, path)) {
         out.push({ algorithm: r.algorithm, use: r.use, file: path, line: i + 1 });
         break;
       }

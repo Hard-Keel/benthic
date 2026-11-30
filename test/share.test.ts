@@ -49,6 +49,18 @@ test("sharing: on by default, off by setting, environment, do-not-track or offli
   assert.equal(sharingState(s, {}, {}), "off");
 });
 
+test("sharing: off in CI pipelines unless turned on there", () => {
+  const s = settings();
+  assert.equal(sharingState(s, {}, { CI: "true" }), "ci");
+  assert.equal(sharingState(s, {}, { GITHUB_ACTIONS: "true" }), "ci");
+  assert.equal(sharingState(s, {}, { CI: "false" }), "on");
+  assert.equal(sharingState(s, {}, { CI: "true", QUANTUM_SCAN_SHARING: "on" }), "on");
+  assert.equal(sharingState(s, {}, { CI: "1", QUANTUM_SCAN_SHARING: "off" }), "env-off");
+  assert.equal(sharingState(s, { offline: true }, { CI: "true", QUANTUM_SCAN_SHARING: "on" }), "offline");
+  s.sharing = "off";
+  assert.equal(sharingState(s, {}, { CI: "true", QUANTUM_SCAN_SHARING: "on" }), "off");
+});
+
 test("notice: shown once on a workstation, every run in a pipeline, never when sharing is off", () => {
   const s = settings();
   const seen: string[] = [];

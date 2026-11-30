@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.0
+
+- **Nothing is sent from CI pipelines unless you turn it on.** When `CI` or `GITHUB_ACTIONS` is set, the scan makes no outbound call. Set `QUANTUM_SCAN_SHARING=on` to share from a pipeline. Runs on a workstation are unchanged.
+- **`quantum-scan diff` lines up CBOMs from different tools.** Assets are matched on their OID plus parameter set or curve, so the same algorithm under two names (`ML-DSA-65` and `ML-DSA (FIPS 204)`) is one asset. Names are compared only when an asset has no OID, and only where one asset fits. Between two tools, a field only one of them writes isn't counted as a change. A matched asset with another name shows the earlier one.
+- **ECDSA signature OIDs.** An ECDSA signature whose hash the code fixes (JOSE `ES256`, Java `SHA256withECDSA`) is listed in the CBOM with its signature OID, such as `ecdsa-with-SHA256`, and the finding carries the hash. Where the hash isn't known, the key type OID stays, since guessing SHA-256 would be wrong for P-384 and P-521.
+- **Text that names an algorithm no longer counts as using it.** Translation catalogs (locale folders, files named for a language such as `en.json` or `de-DE.yml`, `.arb` and `.resx` files, and data files that are mostly sentences) and sentences inside strings are left out of findings, the inventory and post-quantum credit. So are detection rules and finding records that rate an algorithm, like `{ id: "ecdh", name: "ECDH", severity: "high" }`, so a scanner's own rule tables don't read as encryption in use. Accuracy on the labeled corpus and the 14 public repositories is unchanged.
+
 ## 0.6.0
 
 - **Traces values across files and into functions.** A constant set in one file and imported into another is followed to where it's used, in Python, JavaScript and TypeScript, Go, Java, Kotlin, Scala and C#. A value passed into a function is followed to the call inside it, up to three calls deep, including default arguments. Calls from tests, examples and docs don't count. Each traced finding lists the lines it came through, in the text report, as SARIF related locations and code flows, and as SonarQube secondary locations.

@@ -98,6 +98,16 @@ function jwkAlgorithm(kty, line) {
 }
 const ETH = { curve: "secp256k1" };
 const CODE_AND_CONFIG = ["js", "python", "go", "java", "config"];
+/** The hash a JOSE signature name fixes: ES256 signs over SHA-256, ES384 over SHA-384, ES512 over SHA-512. */
+function joseHash(alg) {
+    const m = alg.toUpperCase().match(/^ES(256|384|512)K?$/);
+    return m ? { hash: `SHA-${m[1]}` } : {};
+}
+/** The hash a signature name like SHA256withECDSA fixes. */
+function hashIn(text) {
+    const m = text.match(/\bSHA-?(1|224|256|384|512)with/i);
+    return m ? { hash: m[1] === "1" ? "SHA-1" : `SHA-${m[1]}` } : {};
+}
 export const CRYPTO_RULES = [
     // ---------- Python ----------
     { id: "py-rsa-generate", langs: ["python"], pattern: /\brsa\.generate_private_key\s*\(|\bRSA\.generate\s*\(/, algorithm: "RSA", keySize: /(?:key_size\s*=\s*|RSA\.generate\s*\(\s*)(\d{3,5})/ },
@@ -121,7 +131,7 @@ export const CRYPTO_RULES = [
     { id: "js-ecdh", langs: ["js"], pattern: /\bcreateECDH\s*\(/, algorithm: "ECDH" },
     { id: "js-dh", langs: ["js"], pattern: /\bcreateDiffieHellman(?:Group)?\s*\(/, algorithm: "DH" },
     { id: "js-webcrypto", langs: ["js"], pattern: /name\s*:\s*['"`](RSA-OAEP|RSASSA-PKCS1-v1_5|RSA-PSS|ECDSA|ECDH|Ed25519|X25519)['"`]/, algorithm: (m) => ({ "RSA-OAEP": "RSA encryption", "RSASSA-PKCS1-v1_5": "RSA signature", "RSA-PSS": "RSA signature" }[m[1]] ?? keyType(m[1])), keySize: /modulusLength\s*:\s*(\d{3,5})/ },
-    { id: "js-jwt-alg", langs: ["js"], pattern: /\balgorithms?\s*:\s*\[?\s*['"`]((?:RS|PS|ES)(?:256|384|512)|EdDSA)['"`]/, algorithm: (m) => (m[1].startsWith("ES") ? "ECDSA" : m[1] === "EdDSA" ? "Ed25519" : "RSA signature") },
+    { id: "js-jwt-alg", langs: ["js"], pattern: /\balgorithms?\s*:\s*\[?\s*['"`]((?:RS|PS|ES)(?:256|384|512)|EdDSA)['"`]/, algorithm: (m) => (m[1].startsWith("ES") ? "ECDSA" : m[1] === "EdDSA" ? "Ed25519" : "RSA signature"), detail: (m) => joseHash(m[1]) },
     // Signing and key encryption by name, as JWT, JOSE and signing libraries spell them.
     { id: "js-sign-rsa", langs: ["js"], pattern: /\b(?:createSign|createVerify)\s*\(\s*['"`](?:RSA-SHA|sha\d+WithRSAEncryption)/i, algorithm: "RSA signature" },
     { id: "js-sign-ecdsa", langs: ["js"], pattern: /\b(?:createSign|createVerify)\s*\(\s*['"`]ecdsa-with-SHA/i, algorithm: "ECDSA" },
@@ -131,7 +141,7 @@ export const CRYPTO_RULES = [
     { id: "js-elliptic", langs: ["js"], pattern: /\bnew\s+(?:elliptic\.)?(?:EC|ec|eddsa)\s*\(\s*['"`](secp256k1|p256|p384|p521|curve25519|ed25519)['"`]/, algorithm: (m) => (m[1] === "ed25519" ? "Ed25519" : m[1] === "curve25519" ? "X25519" : "ECDSA") },
     { id: "js-noble-curves", langs: ["js"], pattern: /['"`]@noble\/curves\/(secp256k1|p256|p384|p521|nist|ed25519|ed448)(?:\.js)?['"`]/, algorithm: (m) => (m[1] === "ed25519" ? "Ed25519" : m[1] === "ed448" ? "Ed448" : "ECDSA") },
     { id: "js-tweetnacl", langs: ["js"], pattern: /\bnacl\.(sign|box)(?:\.keyPair)?\s*\(/, algorithm: (m) => (m[1] === "sign" ? "Ed25519" : "X25519") },
-    { id: "jwt-alg-name", langs: ["js", "python", "java", "go"], pattern: /['"`]((?:RS|PS|ES)(?:256|384|512)|ES256K|EdDSA)['"`]/, algorithm: (m) => (m[1].startsWith("ES") ? "ECDSA" : m[1] === "EdDSA" ? "Ed25519" : "RSA signature") },
+    { id: "jwt-alg-name", langs: ["js", "python", "java", "go"], pattern: /['"`]((?:RS|PS|ES)(?:256|384|512)|ES256K|EdDSA)['"`]/, algorithm: (m) => (m[1].startsWith("ES") ? "ECDSA" : m[1] === "EdDSA" ? "Ed25519" : "RSA signature"), detail: (m) => joseHash(m[1]) },
     { id: "jose-key-encryption", langs: ["js", "python", "java", "go"], pattern: /['"`](RSA-OAEP(?:-256|-384|-512)?|RSA1_5|ECDH-ES(?:\+A(?:128|192|256)KW)?)['"`]/, algorithm: (m) => (m[1].startsWith("ECDH") ? "ECDH" : "RSA encryption") },
     // A TLS group list in code replaces the library default, which in current Node.js includes hybrid ML-KEM.
     { id: "js-tls-ecdh-curve", langs: ["js"], pattern: /\becdhCurve\s*:\s*['"`]([^'"`]+)['"`]/, algorithm: (m) => (groupsLackMlkem(m[1]) ? "TLS key exchange" : null) },
@@ -163,7 +173,7 @@ export const CRYPTO_RULES = [
     // ---------- Java / Kotlin ----------
     { id: "java-keypairgen", langs: ["java"], pattern: /KeyPairGenerator\.getInstance\s*\(\s*"([A-Za-z0-9]+)"/, algorithm: (m) => keyType(m[1]) },
     { id: "java-keyagreement", langs: ["java"], pattern: /KeyAgreement\.getInstance\s*\(\s*"([A-Za-z0-9]+)"/, algorithm: (m) => (keyType(m[1]) === "ECDSA" ? "ECDH" : keyType(m[1])) },
-    { id: "java-signature", langs: ["java"], pattern: /Signature\.getInstance\s*\(\s*"[A-Za-z0-9]*with(RSA|ECDSA|DSA)[A-Za-z0-9/]*"/, algorithm: (m) => (m[1] === "RSA" ? "RSA signature" : m[1]) },
+    { id: "java-signature", langs: ["java"], pattern: /Signature\.getInstance\s*\(\s*"[A-Za-z0-9]*with(RSA|ECDSA|DSA)[A-Za-z0-9/]*"/, algorithm: (m) => (m[1] === "RSA" ? "RSA signature" : m[1]), detail: (m) => hashIn(m[0]) },
     { id: "java-signature-ed", langs: ["java"], pattern: /Signature\.getInstance\s*\(\s*"(Ed25519|Ed448|EdDSA)"/, algorithm: (m) => (m[1] === "Ed448" ? "Ed448" : "Ed25519") },
     { id: "java-cipher-rsa", langs: ["java"], pattern: /Cipher\.getInstance\s*\(\s*"RSA[^"]*"/, algorithm: "RSA encryption" },
     { id: "java-weak-cipher", langs: ["java"], pattern: /Cipher\.getInstance\s*\(\s*"((?:DESede|DES|RC4|ARCFOUR)[^"]*|AES\/ECB[^"]*|AES")/, algorithm: (m) => (m[1] === 'AES"' || m[1] === "AES" ? "ECB mode" : hashOrCipher(m[1].split("/")[0]) ?? hashOrCipher(m[1])) },
@@ -177,7 +187,7 @@ export const CRYPTO_RULES = [
     { id: "jwk-kty", langs: CODE_AND_CONFIG, pattern: /["']kty["']\s*:\s*["'](RSA|EC|OKP)["']/, algorithm: (m) => jwkAlgorithm(m[1], m.input ?? ""), detail: (m) => ({ curve: curveIn(m.input?.match(/["']crv["']\s*:\s*["']([^"']+)["']/)?.[1] ?? "") }) },
     { id: "jwk-crv", langs: CODE_AND_CONFIG, pattern: /["']crv["']\s*:\s*["'](P-256|P-384|P-521|secp256k1|Ed25519|Ed448|X25519|X448)["']/, algorithm: (m) => (/^(Ed|X)/.test(m[1]) ? m[1] : "EC"), detail: (m) => ({ curve: curveIn(m[1]) }) },
     // Signing algorithms named in settings: alg, algorithms, JWT_ALGORITHM, id_token_signing_alg_values_supported.
-    { id: "config-jose-alg", langs: ["config"], pattern: /(?:^|[\s"'{,])(?:alg|algorithms?|[A-Za-z_]*(?:jwt|jws|token|signing)[_-]?alg(?:orithms?)?(?:_values_supported)?)["']?\s*[:=]\s*\[?\s*["']?((?:RS|PS|ES)(?:256|384|512)|ES256K|EdDSA)(?![A-Za-z0-9])/i, algorithm: (m) => (m[1].toUpperCase().startsWith("ES") ? "ECDSA" : m[1] === "EdDSA" ? "Ed25519" : "RSA signature"), detail: (m) => (/^ES/i.test(m[1]) ? { curve: { "256": "P-256", "384": "P-384", "512": "P-521", "256K": "secp256k1" }[m[1].slice(2).toUpperCase()] } : {}) },
+    { id: "config-jose-alg", langs: ["config"], pattern: /(?:^|[\s"'{,])(?:alg|algorithms?|[A-Za-z_]*(?:jwt|jws|token|signing)[_-]?alg(?:orithms?)?(?:_values_supported)?)["']?\s*[:=]\s*\[?\s*["']?((?:RS|PS|ES)(?:256|384|512)|ES256K|EdDSA)(?![A-Za-z0-9])/i, algorithm: (m) => (m[1].toUpperCase().startsWith("ES") ? "ECDSA" : m[1] === "EdDSA" ? "Ed25519" : "RSA signature"), detail: (m) => (/^ES/i.test(m[1]) ? { curve: { "256": "P-256", "384": "P-384", "512": "P-521", "256K": "secp256k1" }[m[1].slice(2).toUpperCase()], ...joseHash(m[1]) } : {}) },
     { id: "config-jose-enc", langs: ["config"], pattern: /(?:^|[\s"'{,])(?:alg|[A-Za-z_]*(?:key[_-]?management|encryption)[_-]?alg(?:orithms?)?(?:_values_supported)?)["']?\s*[:=]\s*\[?\s*["']?(RSA-OAEP(?:-256|-384|-512)?|RSA1_5|ECDH-ES(?:\+A(?:128|192|256)KW)?)(?![A-Za-z0-9-])/i, algorithm: (m) => (m[1].startsWith("ECDH") ? "ECDH" : "RSA encryption") },
     // ---------- Ethereum-style signatures: EIP-712, EIP-3009, EIP-2612, eth_sign (all ECDSA over secp256k1) ----------
     { id: "eth-eip712", langs: CODE_AND_CONFIG, pattern: /\beth_signTypedData(?:_v[134])?\b|\b_?signTypedData(?:_v4)?\s*\(|\b(?:verify|recover)TypedData(?:Address)?\s*\(|\brecoverTypedSignature(?:_v4)?\s*\(|\bhashTypedData(?:V4)?\s*\(|\bEIP712Domain\b|\b(?:encode|sign)_typed_data\s*\(/, algorithm: "ECDSA", detail: () => ETH },

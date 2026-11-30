@@ -49,6 +49,24 @@ const OID: Record<string, string> = {
   ...Object.fromEntries(Object.entries(SIGNATURE_OIDS).map(([o, n]) => [n, o])),
 };
 const oid = (name: string) => (OID[name] ? { oid: OID[name] } : {});
+/** ECDSA signature OIDs by hash (ANSI X9.62, RFC 5758). */
+const ECDSA_SIG_OID: Record<string, string> = {
+  "SHA-1": "1.2.840.10045.4.1",
+  "SHA-224": "1.2.840.10045.4.3.1",
+  "SHA-256": "1.2.840.10045.4.3.2",
+  "SHA-384": "1.2.840.10045.4.3.3",
+  "SHA-512": "1.2.840.10045.4.3.4",
+};
+/**
+ * The OID for a group of findings. An ECDSA signature gets its signature OID (ecdsa-with-SHA256)
+ * when every place fixes the same hash. Otherwise it keeps the key type (id-ecPublicKey): the hash
+ * isn't known, and guessing SHA-256 would be wrong for P-384 and P-521.
+ */
+function oidFor(fs: Finding[]) {
+  const first = fs[0];
+  if (first.algorithm === "ECDSA" && first.hash && ECDSA_SIG_OID[first.hash] && fs.every((f) => f.hash === first.hash)) return { oid: ECDSA_SIG_OID[first.hash] };
+  return oid(first.algorithm);
+}
 
 /**
  * Which protocol a protocol finding is about. A problem with a certificate or a setting (an expired
@@ -205,7 +223,7 @@ export function buildCbom(findings: Finding[], opts: CbomOptions, inventory: Inv
             // 0 = no security against a quantum attacker (NIST category scale).
             nistQuantumSecurityLevel: 0,
           },
-          ...oid(first.algorithm),
+          ...oidFor(fs),
         };
     return {
       type: "cryptographic-asset",

@@ -4,6 +4,7 @@
 // mode and what it's used for, so the CBOM is a complete list. Nothing here changes the grade.
 import { langFor } from "./rules.js";
 import { COMMENT_LINE, stripTrailingComment } from "./comments.js";
+import { inDetectionTable, inProse, isTranslationFile } from "./prose.js";
 const CIPHER_FNS = ["encrypt", "decrypt"];
 /** AES with a known key size and mode. */
 function aes(bits, mode) {
@@ -220,14 +221,21 @@ export function findInventory(path, content) {
     const rules = INVENTORY_RULES.filter((r) => (native ? r.native : r.langs.includes(lang)));
     const out = [];
     const lines = content.split(/\r?\n/);
+    // Translation catalogs and detection tables name algorithms; they don't use them.
+    if (isTranslationFile(path, lines))
+        return [];
     for (let i = 0; i < lines.length; i++) {
         if (lines[i].length > 2000 || COMMENT_LINE.test(lines[i]))
+            continue;
+        if (inDetectionTable(lines, i))
             continue;
         const text = stripTrailingComment(lines[i], path);
         const seen = new Set();
         for (const r of rules) {
             const m = text.match(r.pattern);
             if (!m)
+                continue;
+            if (inProse(text, m.index ?? 0, (m.index ?? 0) + m[0].length, path))
                 continue;
             const item = r.item(m, text);
             if (!item || seen.has(item.algorithm))

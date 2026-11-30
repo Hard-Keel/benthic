@@ -5,6 +5,7 @@
 
 import { langFor, type Lang } from "./rules.ts";
 import { COMMENT_LINE, stripTrailingComment } from "./comments.ts";
+import { inDetectionTable, inProse, isTranslationFile } from "./prose.ts";
 
 export type InventoryPrimitive = "block-cipher" | "ae" | "hash" | "mac" | "kdf" | "kem" | "signature";
 /** CycloneDX 1.6 cryptoFunctions. */
@@ -256,13 +257,17 @@ export function findInventory(path: string, content: string): InventoryItem[] {
   const rules = INVENTORY_RULES.filter((r) => (native ? r.native : r.langs.includes(lang!)));
   const out: InventoryItem[] = [];
   const lines = content.split(/\r?\n/);
+  // Translation catalogs and detection tables name algorithms; they don't use them.
+  if (isTranslationFile(path, lines)) return [];
   for (let i = 0; i < lines.length; i++) {
     if (lines[i].length > 2000 || COMMENT_LINE.test(lines[i])) continue;
+    if (inDetectionTable(lines, i)) continue;
     const text = stripTrailingComment(lines[i], path);
     const seen = new Set<string>();
     for (const r of rules) {
       const m = text.match(r.pattern);
       if (!m) continue;
+      if (inProse(text, m.index ?? 0, (m.index ?? 0) + m[0].length, path)) continue;
       const item = r.item(m, text);
       if (!item || seen.has(item.algorithm)) continue;
       // A rule that only knows the family (AES with no size) adds nothing next to a fuller one on the same line.

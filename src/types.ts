@@ -38,6 +38,8 @@ export interface Finding {
   keySize?: number;
   /** Named elliptic curve, where the code, key or certificate says: "P-256", "secp256k1". */
   curve?: string;
+  /** The hash a signature is made over, where the code fixes it: ES256 and SHA256withECDSA sign over SHA-256. */
+  hash?: string;
   /** Set when the finding is a certificate or public key read from the file itself (PEM). */
   material?: KeyMaterial;
   /**
