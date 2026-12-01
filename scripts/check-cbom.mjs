@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // Checks CBOM files against the official CycloneDX 1.6 JSON schema (copied in scripts/cyclonedx-1.6,
 // from the CycloneDX specification repository, Apache-2.0).
 // Needs ajv and ajv-formats, which CI installs for this step only:

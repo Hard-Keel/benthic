@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // Community detection rules: plain JSON files in rules/community/, checked and bundled into
 // src/community-rules.ts by scripts/build-rules.mjs. Contributors never touch TypeScript.
 import { COMMUNITY_RULES } from "./community-rules.js";

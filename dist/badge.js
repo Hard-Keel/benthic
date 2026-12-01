@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // README badge for the quantum readiness score, in the familiar flat badge style.
 // Self-contained SVG: no fonts, scripts or outside requests.
 export const BADGE_LABEL = "quantum readiness";

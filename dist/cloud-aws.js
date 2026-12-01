@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // AWS: KMS keys, ACM certificates, load balancer TLS policies and CloudFront distributions here,
 // and the rest of the services in cloud-aws-services.ts.
 // Read-only: list, describe and get calls through the AWS CLI, with the profile and sign-in it already has.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // quantum-scan map: asks before each area, runs only what was approved, and writes the encryption map.
 // Unattended runs use a scope file, which records what was approved. Nothing outside it is touched.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";

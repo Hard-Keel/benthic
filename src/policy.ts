@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // Your own encryption policy, in YAML: what isn't allowed, the smallest key sizes, the exceptions you
 // have agreed to and until when, and severities that fit your project. Read from .quantum-scan.yml at
 // the top of the scanned folder, or from --policy <file>.

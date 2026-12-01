@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // Live cloud accounts: reads key, certificate and TLS settings from AWS, Azure and Google Cloud.
 // Runs the provider's own command-line tool (aws, az, gcloud), so it uses the sign-in that tool
 // already has on this machine. This code never reads, stores or sends credentials or keys.

@@ -4,7 +4,7 @@ A free post-quantum readiness scanner. It finds encryption that quantum computer
 
 It grades readiness from A+ to F and writes an encryption inventory (a CycloneDX cryptography bill of materials, or CBOM), SARIF for code scanning, and a plan for moving to post-quantum (PQC) methods on NIST's timeline. Use it from the command line or as a GitHub Action.
 
-Free and open source under the Apache 2.0 license. No account and no dependencies. Your code and results stay on your machine; see [Anonymized sharing](#anonymized-sharing) for the one small summary it sends, and how to turn it off.
+Free to use and source available under the [PolyForm Shield License](#license). No account and no dependencies. Your code and results stay on your machine; see [Anonymized sharing](#anonymized-sharing) for the one small summary it sends, and how to turn it off.
 
 ## Run it
 
@@ -81,22 +81,33 @@ It reads Python, JavaScript and TypeScript, Go, Java, plus Rust, C#, PHP, Ruby, 
 ## Container images
 
 ```sh
+npx @hardkeel/quantum-scan image ghcr.io/shop/api:1.4
+```
+
+Pulls the image straight from its registry, read-only, using the `docker login` or `podman login` already on your machine (credential helpers included). No Docker daemon is needed and nothing in the image is run. Every manifest and layer is checked against its digest, and what each layer gave is cached by that digest, so a second image on the same base only reads its own layers (`--no-cache` turns that off). Multi-platform images default to `linux/amd64`; pick another with `--platform linux/arm64`.
+
+A saved image works too, offline: `docker save` or `podman save` archives, OCI layouts, and unpacked root filesystems, with gzip or zstd layers (zstd needs Node 22.15 or later).
+
+```sh
 docker save shop/api:1.4 -o api.tar
 npx @hardkeel/quantum-scan image api.tar
 ```
 
-Scans a saved image offline: `docker save` or `podman save` archives, OCI layouts, and unpacked root filesystems, with gzip or zstd layers (zstd needs Node 22.15 or later). Nothing is pulled or run. It applies the layers in order (deleted files stay deleted) and reports:
+It applies the layers in order (deleted files stay deleted) and reports:
 
 - **System encryption packages** from the Debian, Ubuntu or Alpine package list: OpenSSL, OpenSSH, Java, Go, GnuTLS, NSS and others, with whether that version can do post-quantum key exchange.
+- **Encryption built into programs** that no package list shows: OpenSSL compiled in statically or shipped as the app's own `libssl.so`, BoringSSL, AWS-LC, LibreSSL, Mbed TLS, wolfSSL, Libgcrypt, libsodium, liboqs and Rust's ring, found by the version text each library compiles in. A program that links to the system's OpenSSL isn't counted twice.
 - **Go programs** built into the image, read for the Go version and modules they were built with. Go 1.24 and later use hybrid ML-KEM by default.
+- **Java keystores** (JKS, JCEKS and PKCS #12) left in the image: which entries hold private keys, and the key type and size of the certificates stored with them. No password is ever tried.
 - **Settings** in the image: sshd and OpenSSL config, nginx, Apache and HAProxy, host keys and certificates.
+- **Package signing keys** the distribution ships (Alpine's keys and the OpenPGP keyrings apt and rpm use), counted by type and size, post-quantum ones included.
 - **Your application code and keys or passwords** left in any layer, and secrets set with `ENV` in the image's build history.
 
 It takes the same options as a folder scan, so `--cbom`, `--format sarif` and `--fail-on` work the same way.
 
 ## How accurate it is
 
-Measured, and repeatable with one command. On a labeled corpus of 104 findings with many look-alike negatives, it reports 102 of them and nothing wrong. On 14 public repositories at pinned commits, 192 of the 203 findings it reports are right (94.6%), each one labeled by hand. The method, the caveats and every wrong finding are in [docs/ACCURACY.md](docs/ACCURACY.md); run it yourself with `npm run bench` and `npm run bench:real`.
+Measured, and repeatable with one command. On a labeled corpus of 104 findings with many look-alike negatives, it reports 102 of them and nothing wrong. On 14 public repositories at pinned commits, 206 of the 217 findings it reports are right (94.9%), each one labeled by hand. The method, the caveats and every wrong finding are in [docs/ACCURACY.md](docs/ACCURACY.md); run it yourself with `npm run bench` and `npm run bench:real`.
 
 ## Checking a release
 
@@ -379,3 +390,13 @@ Detection rules for new languages and libraries are plain JSON files in [`rules/
 [Install Hard Keel Quantum Scan on GitHub](https://github.com/apps/hard-keel-quantum-scan) to run the same checks on every pull request with nothing to set up. It comments on the pull request, posts a check result, and keeps a report link for each repository that stays current.
 
 Built by [Hard Keel](https://hardkeel.com). Questions: contact@hardkeel.com. Security reports: security@hardkeel.com.
+
+## License
+
+Source available under the PolyForm Shield License 1.0.0 ([PolyForm-Shield-1.0.0](LICENSE)). You can read, build and audit every line, and use the scanner on your own code and systems, at work too. The one thing it rules out is using it, or something built from it, to compete with Hard Keel: offering a product that competes with the scanner or with anything Hard Keel offers using it.
+
+What the scanner makes for you (reports, CBOMs, SARIF files, badges and plans) is yours to use however you want. The license covers the scanner's code only.
+
+Versions 0.7.0 and earlier were released under the Apache License 2.0 and stay under it.
+
+Copyright 2026 Hard Keel ([hardkeel.com](https://hardkeel.com)).

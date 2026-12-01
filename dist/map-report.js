@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // The encryption map report: text for the terminal, one self-contained HTML page, and JSON.
 // Written to the customer's own disk. Nothing here is sent anywhere.
 import { RATING_TITLES, TIER_NOTES, TIER_TITLES } from "./map-types.js";

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // Keys and certificates read from PEM, JSON Web Keys, Ethereum signatures, LMS/XMSS parameter sets,
 // TLS group settings, the quick TLS check, the baseline, and the CBOM's certificate assets.
 import { test } from "node:test";

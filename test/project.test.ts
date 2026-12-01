@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // The project pass: constants imported from other files, and values passed into functions.
 import { test } from "node:test";
 import assert from "node:assert/strict";

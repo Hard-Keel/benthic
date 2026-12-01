@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // Code structure: constants filled in where they are used, calls read across lines, and regular
 // expression literals that only name an algorithm.
 import { test } from "node:test";

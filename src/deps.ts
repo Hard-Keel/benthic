@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // Encryption libraries a project depends on, read from its package manifests. A dependency is not
 // proof the code uses it the risky way, so these are listed in the inventory and the CBOM only.
 // They never change the grade.
@@ -7,7 +9,7 @@ export type LibraryRisk = "quantum-vulnerable" | "quantum-safe" | "mixed" | "che
 export interface Library {
   name: string;
   version?: string;
-  ecosystem: "npm" | "pypi" | "golang" | "maven" | "cargo" | "gem" | "composer" | "nuget" | "deb" | "apk";
+  ecosystem: "npm" | "pypi" | "golang" | "maven" | "cargo" | "gem" | "composer" | "nuget" | "deb" | "apk" | "generic";
   /** For system packages: the distribution (debian, ubuntu, alpine). */
   namespace?: string;
   file: string;
@@ -29,7 +31,7 @@ const C = (provides: string): Known => ({ provides, risk: "check" });
 
 // Names are matched lower case. "mixed" means it offers both quantum-breakable methods and ones that hold up
 // (AES, hashes, or post-quantum); which one is used is in the code. "check" means it depends on how it is set up.
-const KNOWN: Record<Exclude<Library["ecosystem"], "deb" | "apk">, Record<string, Known>> = {
+const KNOWN: Record<Exclude<Library["ecosystem"], "deb" | "apk" | "generic">, Record<string, Known>> = {
   npm: {
     "node-forge": V("RSA, ECDSA, X.509"),
     "node-rsa": V("RSA"),
@@ -50,6 +52,7 @@ const KNOWN: Record<Exclude<Library["ecosystem"], "deb" | "apk">, Record<string,
     ssh2: V("SSH key exchange and host keys"),
     "@peculiar/x509": V("X.509 with RSA, ECDSA"),
     pkijs: V("X.509 with RSA, ECDSA"),
+    "x509-tidewater": V("X.509 certificates with RSA and ECDSA keys"),
     ethers: V("secp256k1 ECDSA (Ethereum)"),
     web3: V("secp256k1 ECDSA (Ethereum)"),
     viem: V("secp256k1 ECDSA (Ethereum)"),
@@ -76,6 +79,7 @@ const KNOWN: Record<Exclude<Library["ecosystem"], "deb" | "apk">, Record<string,
     pynacl: V("X25519, Ed25519"),
     pyopenssl: V("RSA, ECDSA, X.509"),
     m2crypto: V("RSA, ECDSA, X.509"),
+    "pyx509-anchorage": V("X.509 parsing and signing: RSA, ECDSA"),
     coincurve: V("secp256k1 ECDSA"),
     "eth-account": V("secp256k1 ECDSA (Ethereum)"),
     "eth-keys": V("secp256k1 ECDSA (Ethereum)"),
@@ -128,6 +132,7 @@ const KNOWN: Record<Exclude<Library["ecosystem"], "deb" | "apk">, Record<string,
     secp256k1: V("secp256k1 ECDSA"),
     "ed25519-dalek": V("Ed25519"),
     "x25519-dalek": V("X25519"),
+    "ballast-ecdh": V("ECDH on P-256 and X25519"),
     jsonwebtoken: V("RS256, ES256 and other JWT signatures"),
     ring: M("RSA, ECDSA, Ed25519, X25519, AES"),
     openssl: M("OpenSSL: RSA, ECDSA and more"),

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // A small YAML reader for settings files: maps, lists, strings, numbers, true/false and null, with
 // comments, quoted strings and short [a, b] lists. Enough for .quantum-scan.yml, with no dependency.
 // Anchors, tags, multi-document files and block strings (| and >) are not read; they get a clear error.

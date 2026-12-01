@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // Hostnames under a domain, from public Certificate Transparency logs (via crt.sh).
 // Every public certificate is logged, so this finds names people forget: old APIs, staging
 // sites, a vendor's portal on your domain. It reads a public log only. It never contacts any

@@ -63,20 +63,22 @@ This clones each repository at the commit below (it needs git and network access
 | auth0/node-jsonwebtoken | b924272f2919 | 11 | 11 | 0 | 0 |
 | paramiko/paramiko | 0e9ccb91e0f9 | 15 | 14 | 1 | 0 |
 | mpdavis/python-jose | 018b310ddb8b | 24 | 24 | 0 | 0 |
-| jwtk/jjwt | fb71496164c7 | 32 | 32 | 0 | 0 |
+| jwtk/jjwt | fb71496164c7 | 38 | 38 | 0 | 0 |
 | golang-jwt/jwt | f411663679b8 | 20 | 20 | 0 | 0 |
 | psf/requests | 3c7baaa05ab4 | 0 | 0 | 0 | 0 |
 | expressjs/express | 43fca52d28a4 | 0 | 0 | 0 | 0 |
 | gin-gonic/gin | 0f09c3a9b462 | 0 | 0 | 0 | 0 |
 | spring-projects/spring-petclinic | 3aae6ccdd355 | 0 | 0 | 0 | 0 |
 | pallets/flask | 49943b5a9441 | 0 | 0 | 0 | 0 |
-| juice-shop/juice-shop | c9f99228d9d5 | 20 | 16 | 3 | 1 |
-| WebGoat/WebGoat | 4e98f1cbbf89 | 18 | 16 | 2 | 0 |
+| juice-shop/juice-shop | c9f99228d9d5 | 21 | 17 | 3 | 1 |
+| WebGoat/WebGoat | 4e98f1cbbf89 | 25 | 23 | 2 | 0 |
 | nextauthjs/next-auth | a1a16a5a7780 | 4 | 1 | 3 | 0 |
 | authelia/authelia | c1c01b7cfc2a | 59 | 58 | 0 | 1 |
-| **All** | | **203** | **192** | **9** | **2** |
+| **All** | | **217** | **206** | **9** | **2** |
 
-**Precision: 94.6%** counting the debatable findings as wrong, 95.6% counting them as right.
+**Precision: 94.9%** counting the debatable findings as wrong, 95.9% counting them as right.
+
+**14 more right findings since 0.7.0.** Java `KeyFactory.getInstance("RSA" | "EC" | "Ed25519")` (WebGoat, jjwt), signature names handed back or stored for later such as `return "SHA256withECDSA"` (WebGoat, jjwt), and a private key pasted into one string with escaped Windows line breaks (`\r\n`, Juice Shop). None of the 203 earlier findings changed.
 
 **Right** means shipping code or config uses, offers or configures that family; or a real key or password is stored; or a setting really is weak or exposed. A JWT library's table of the algorithms it supports counts as right: those are the algorithms the library will sign with. Juice Shop and WebGoat are vulnerable on purpose, so their stored passwords count as right.
 
@@ -89,7 +91,7 @@ This clones each repository at the commit below (it needs git and network access
 
 **The 2 debatable:** HMAC-SHA1 for Juice Shop's challenge flags (HMAC-SHA1 is not broken, but SHA-1 is retired), and Authelia's container health check, which turns certificate checks off against itself.
 
-**Tracing across files and functions changed nothing here.** The same 203 findings come back, with the same labels. On these repositories the algorithms are named where they're used, so there was nothing extra to trace.
+**Tracing across files and functions changed nothing here.** The same findings come back, with the same labels. On these repositories the algorithms are named where they're used, so there was nothing extra to trace.
 
 **A spot check on 9 more repositories** (lepture/authlib c451e6d12386, Azure/azure-sdk-for-go 4686f33f63ff, certbot/certbot a1062397866f, smallstep/certificates 41fe0e9aecd2, panva/jose f4457b3e3c5a, latchset/jwcrypto 1f2d802fe92d, mitmproxy/mitmproxy 046618526875, spring-projects/spring-security-samples e82286b5dba7, hashicorp/vault-client-go a0f17ccb9250) compared every finding before and after tracing. Tracing changed 2 findings, both in authlib and both right: one new RSA signature from a default `RS256`, and a key size (2048, from a default argument) on an RSA finding that had none. It first added one wrong one too, from an example call inside a docstring that matched a class of the same name in another library; docstrings are now skipped and a Python class must be imported to be followed, with a test for each. These 9 are not labeled in full, so they are not in the table.
 

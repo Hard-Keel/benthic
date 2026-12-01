@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // Core scanner: runs crypto and secret rules over file contents.
 import { ALGORITHMS, CRYPTO_RULES, curveIn, langFor } from "./rules.js";
 import { findPem } from "./der.js";
@@ -427,7 +429,8 @@ function weakHashForSecurity(raw, lines, idx) {
 const KEY_BODY = /^[A-Za-z0-9+/=]{40,}$/;
 function hasKeyMaterial(line, next) {
     const after = line.split(/PRIVATE KEY(?: BLOCK)?-----/)[1] ?? "";
-    if (after.split(/\\n|\s+/).some((part) => KEY_BODY.test(part)))
+    // Escaped line breaks inside a string: "\n", "\r\n" or "\r" (Windows-style keys pasted into code).
+    if (after.split(/(?:\\r)?\\n|\\r|\s+/).some((part) => KEY_BODY.test(part)))
         return true;
     return next !== undefined && KEY_BODY.test(next.text.trim().replace(/^["']|["',]$/g, ""));
 }

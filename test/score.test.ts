@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readinessScore, useMultiplier, gradeSentence } from "../src/score.ts";

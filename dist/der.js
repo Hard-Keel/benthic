@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // Reads certificates, certificate requests, public keys and DH parameters committed as PEM, so the
 // inventory shows what a key really is (RSA-2048, P-256, ML-DSA-65) instead of guessing from a label.
 // PEM blocks are found in .pem and .crt files and inside JSON, YAML, code and config, including
@@ -461,4 +463,108 @@ export function sshKeyDetail(type, b64) {
     if (i >= first.e)
         return {};
     return { keySize: (first.e - i - 1) * 8 + (32 - Math.clz32(b[i])) };
+}
+/** The key type and size of every PEM key or certificate in a text, as "RSA 4096" or "Ed25519". */
+export function pemKeyTypes(text) {
+    const lines = text.split(/\r?\n/).map((t, i) => ({ no: i + 1, text: t }));
+    const out = [];
+    for (const block of blocks(lines)) {
+        const k = parse(block)?.key;
+        if (k)
+            out.push(keyLabel(k.algorithm ?? "unknown", k.keySize ?? undefined, k.curve ?? undefined));
+    }
+    return out;
+}
+function keyLabel(algorithm, size, curve) {
+    return curve ? `${algorithm} ${curve}` : size ? `${algorithm} ${size}` : algorithm;
+}
+const PGP_CURVES = {
+    "2b06010401da470f01": "Ed25519",
+    "2b060104019755010501": "Curve25519",
+    "2a8648ce3d030107": "P-256",
+    "2b81040022": "P-384",
+    "2b81040023": "P-521",
+};
+const PGP_ALGORITHMS = { 1: "RSA", 2: "RSA", 3: "RSA", 16: "ElGamal", 17: "DSA", 18: "ECDH", 19: "ECDSA", 22: "EdDSA", 25: "X25519", 26: "X448", 27: "Ed25519", 28: "Ed448", 30: "ML-DSA-65+Ed25519", 31: "ML-DSA-87+Ed448", 32: "SLH-DSA-SHAKE-128s", 33: "SLH-DSA-SHAKE-128f", 34: "SLH-DSA-SHAKE-256s", 35: "ML-KEM-768+X25519", 36: "ML-KEM-1024+X448" };
+/**
+ * The primary keys in an OpenPGP keyring, binary or armored, as "RSA 4096" or "EdDSA Ed25519". Only
+ * public-key packets are read; signatures and user IDs are stepped over.
+ */
+export function pgpKeyTypes(data) {
+    let b = data;
+    const t = new TextDecoder("latin1").decode(data.subarray(0, Math.min(data.length, 64)));
+    if (t.includes("-----BEGIN PGP")) {
+        const text = new TextDecoder("latin1").decode(data);
+        b = new Uint8Array(0);
+        const parts = [];
+        for (const m of text.matchAll(/-----BEGIN PGP PUBLIC KEY BLOCK-----\r?\n([\s\S]*?)-----END PGP PUBLIC KEY BLOCK-----/g)) {
+            const body = m[1].split(/\r?\n\r?\n/).slice(-1)[0] ?? ""; // past the armor headers
+            parts.push(Buffer.from(body.split(/\r?\n/).filter((l) => !l.startsWith("=")).join(""), "base64"));
+        }
+        b = Buffer.concat(parts);
+    }
+    const out = [];
+    let i = 0;
+    while (i < b.length) {
+        const h = b[i];
+        if ((h & 0x80) === 0)
+            break;
+        let tag, len, at;
+        if (h & 0x40) {
+            tag = h & 0x3f;
+            const l0 = b[i + 1];
+            if (l0 < 192) {
+                len = l0;
+                at = i + 2;
+            }
+            else if (l0 < 224) {
+                len = ((l0 - 192) << 8) + b[i + 2] + 192;
+                at = i + 3;
+            }
+            else if (l0 === 255) {
+                len = (b[i + 2] << 24 | b[i + 3] << 16 | b[i + 4] << 8 | b[i + 5]) >>> 0;
+                at = i + 6;
+            }
+            else
+                break; // partial lengths don't occur in keyrings
+        }
+        else {
+            tag = (h >> 2) & 0x0f;
+            const lt = h & 3;
+            if (lt === 0) {
+                len = b[i + 1];
+                at = i + 2;
+            }
+            else if (lt === 1) {
+                len = b[i + 1] << 8 | b[i + 2];
+                at = i + 3;
+            }
+            else if (lt === 2) {
+                len = (b[i + 1] << 24 | b[i + 2] << 16 | b[i + 3] << 8 | b[i + 4]) >>> 0;
+                at = i + 5;
+            }
+            else
+                break;
+        }
+        if (!(at + len <= b.length) || len < 0)
+            break;
+        if (tag === 6) {
+            const v = b[at];
+            const algo = b[at + (v === 4 ? 5 : v === 6 || v === 5 ? 5 : 7)];
+            const m = at + (v === 4 ? 6 : v === 6 || v === 5 ? 10 : 8); // v5 and v6 add a 4-byte length
+            const name = PGP_ALGORITHMS[algo] ?? `algorithm ${algo}`;
+            if (algo >= 1 && algo <= 3)
+                out.push(keyLabel(name, b[m] << 8 | b[m + 1]));
+            else if (algo === 18 || algo === 19 || algo === 22) {
+                const oid = Buffer.from(b.subarray(m + 1, m + 1 + b[m])).toString("hex");
+                out.push(keyLabel(name, undefined, PGP_CURVES[oid] ?? "unknown curve"));
+            }
+            else if (algo === 16 || algo === 17)
+                out.push(keyLabel(name, b[m] << 8 | b[m + 1]));
+            else
+                out.push(name);
+        }
+        i = at + len;
+    }
+    return out;
 }

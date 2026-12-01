@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // Hard Keel quantum readiness score, method version 1.
 // Turns a full-repository scan into a 0-100 score and a grade from A+ to F.
 // The method is public: docs/readiness-score.md and hardkeel.com/learn/quantum-readiness-score/.

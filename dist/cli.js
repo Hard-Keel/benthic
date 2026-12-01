@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // Hard Keel Quantum Scan, command line.
 // Finds encryption quantum computers will break, weak encryption, exposed infrastructure settings
 // and leaked keys in a folder,
@@ -24,6 +26,7 @@ import { cbomDiffText, diffCbom, newRisk, readCbom } from "./cbom-diff.js";
 import { ctDomain, hostsText, lookupCt } from "./map-ct.js";
 import { checkSshQuick, checkTlsQuick, tlsTargets, tlsText } from "./tls-check.js";
 import { imageScanInput, imageText, loadImage } from "./image.js";
+import { loadFromRegistry, looksLikeImageRef } from "./registry.js";
 import { purlOf } from "./deps.js";
 import { baselineText, compareBaseline, readBaseline } from "./baseline.js";
 import { buildPayload, diffRuns, sendPayload } from "./share.js";
@@ -32,7 +35,7 @@ import { rank, toFinding } from "./map-rank.js";
 import { buildMapReport, mapHtml, mapText } from "./map-report.js";
 import { buildMapSarif } from "./map-sarif.js";
 import { folderKey, INDUSTRIES, loadSettings, saveSettings, settingsPath, sharingState, showNoticeIfNeeded, SIZES } from "./share-config.js";
-export const VERSION = "0.7.0";
+export const VERSION = "0.8.0";
 const APP_URL = "https://github.com/apps/hard-keel-quantum-scan";
 const HELP = `Hard Keel Quantum Scan ${VERSION}
 
@@ -56,10 +59,14 @@ Usage:
                                     hybrid key exchange, and what key signs the certificate.
                                     ssh://host checks SSH key exchange the same way
                                     (--format json|cyclonedx, --cbom <file>, --require-pq)
-  quantum-scan image <image>        Scan a container image saved to a file or folder (docker
-                                    save, podman save, an OCI layout, or an unpacked root
-                                    filesystem), offline. Takes the same options as a folder
-                                    scan
+  quantum-scan image <image>        Scan a container image: pulled read-only from its registry
+                                    (nginx:1.27, ghcr.io/org/app@sha256:...) with the docker or
+                                    podman login already on this machine, or saved to a file or
+                                    folder (docker save, podman save, an OCI layout, or an
+                                    unpacked root filesystem). Reads packages, settings, keys,
+                                    programs with encryption built in and Java keystores. Takes
+                                    the same options as a folder scan, plus --platform os/arch
+                                    and --no-cache (layers are cached by digest)
   quantum-scan diff <before> <after> Compare two encryption inventories (CycloneDX CBOMs):
                                     what was added, removed or changed (--format json,
                                     --fail-on added,removed,changed,new-risk)
@@ -122,7 +129,7 @@ which checks fired and which encryption types were found. Never code, keys, serv
 names, IP addresses or company name. Details: https://hardkeel.com/privacy/
 `;
 function parseArgs(argv) {
-    const flags = new Set(["quiet", "help", "version", "offline", "all", "json"]);
+    const flags = new Set(["quiet", "help", "version", "offline", "all", "json", "no-cache"]);
     const opts = {};
     const rest = [];
     for (let i = 0; i < argv.length; i++) {
@@ -681,7 +688,9 @@ export async function run(argv, deps = {}) {
         }
         let input;
         try {
-            input = imageScanInput(await loadImage(dir), dir);
+            const cache = { scanner: VERSION, enabled: opts["no-cache"] !== true };
+            const img = looksLikeImageRef(dir) ? await loadFromRegistry(dir, { platform: typeof opts.platform === "string" ? opts.platform : undefined, cache }) : await loadImage(dir, cache);
+            input = imageScanInput(img, dir);
         }
         catch (e) {
             console.error(e instanceof Error ? e.message : String(e));

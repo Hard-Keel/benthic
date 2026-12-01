@@ -340,6 +340,20 @@
     {"repo":"paramiko","file":"paramiko/pkey.py","line":40,"family":"ECC","label":"fp","reason":"An import line; nothing runs."},
     {"repo":"spring-petclinic","file":"k8s/db.yml","line":8,"family":"SECRET","label":"fp","reason":"A plain setting (type, provider, database name) in Kubernetes Secret data, not a secret."},
     {"repo":"spring-petclinic","file":"k8s/db.yml","line":9,"family":"SECRET","label":"fp","reason":"A plain setting (type, provider, database name) in Kubernetes Secret data, not a secret."},
-    {"repo":"spring-petclinic","file":"k8s/db.yml","line":12,"family":"SECRET","label":"fp","reason":"A plain setting (type, provider, database name) in Kubernetes Secret data, not a secret."}
+    {"repo":"spring-petclinic","file":"k8s/db.yml","line":12,"family":"SECRET","label":"fp","reason":"A plain setting (type, provider, database name) in Kubernetes Secret data, not a secret."},
+    {"repo":"jjwt","file":"api/src/main/java/io/jsonwebtoken/security/Jwks.java","line":217,"family":"ECC","label":"tp"},
+    {"repo":"jjwt","file":"api/src/main/java/io/jsonwebtoken/security/Jwks.java","line":230,"family":"ECC","label":"tp"},
+    {"repo":"jjwt","file":"impl/src/main/java/io/jsonwebtoken/impl/security/EcSignatureAlgorithm.java","line":128,"family":"ECC","label":"tp"},
+    {"repo":"jjwt","file":"impl/src/main/java/io/jsonwebtoken/impl/security/EdwardsCurve.java","line":52,"family":"ECC","label":"tp"},
+    {"repo":"jjwt","file":"impl/src/main/java/io/jsonwebtoken/impl/security/EdwardsCurve.java","line":53,"family":"ECC","label":"tp"},
+    {"repo":"jjwt","file":"impl/src/main/java/io/jsonwebtoken/impl/security/RsaSignatureAlgorithm.java","line":105,"family":"RSA","label":"tp"},
+    {"repo":"juice-shop","file":"lib/insecurity.ts","line":21,"family":"SECRET","label":"tp"},
+    {"repo":"WebGoat","file":"src/main/java/org/owasp/webgoat/lessons/cryptography/CryptoUtil.java","line":144,"family":"RSA","label":"tp"},
+    {"repo":"WebGoat","file":"src/main/java/org/owasp/webgoat/lessons/webauthn/WebAuthnSupport.java","line":290,"family":"ECC","label":"tp"},
+    {"repo":"WebGoat","file":"src/main/java/org/owasp/webgoat/lessons/webauthn/WebAuthnSupport.java","line":298,"family":"ECC","label":"tp"},
+    {"repo":"WebGoat","file":"src/main/java/org/owasp/webgoat/lessons/webauthn/WebAuthnSupport.java","line":303,"family":"RSA","label":"tp"},
+    {"repo":"WebGoat","file":"src/main/java/org/owasp/webgoat/lessons/webauthn/WebAuthnSupport.java","line":327,"family":"ECC","label":"tp"},
+    {"repo":"WebGoat","file":"src/main/java/org/owasp/webgoat/lessons/webauthn/WebAuthnSupport.java","line":330,"family":"ECC","label":"tp"},
+    {"repo":"WebGoat","file":"src/main/java/org/owasp/webgoat/lessons/webauthn/WebAuthnSupport.java","line":333,"family":"RSA","label":"tp"}
   ]
 }

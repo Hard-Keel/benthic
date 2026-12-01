@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // Network and connected equipment: finds what on your own network is exposed or left at its
 // defaults. Routers, switches, printers, cameras, storage boxes and smart devices.
 //

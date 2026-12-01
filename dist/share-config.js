@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // Local settings for the command-line version: the random install ID, whether anonymized sharing is on,
 // offline mode, the optional industry and size, and what the last run would have sent.
 // Kept in one JSON file in the user's settings folder. Nothing here leaves the machine except

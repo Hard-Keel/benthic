@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // Text that names an algorithm without using it: translation strings, sentences and detection tables.
 import { test } from "node:test";
 import assert from "node:assert/strict";

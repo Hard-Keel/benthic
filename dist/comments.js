@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // Trailing comments: `x = rsa_sign(m)  # TODO move off RSA` uses RSA once, and the comment must not
 // count a second time; `timeout = 30  # was RSA-1024 before` uses nothing. Strings are left alone.
 const HASH_COMMENT = /\.(py|pyw|rb|sh|bash|zsh|ya?ml|toml|ini|conf|cfg|cnf|tf|tfvars|hcl|pl|pm|r|ex|exs|nim|ps1|properties|env|mk)$|(^|\/)(dockerfile|containerfile|makefile|caddyfile|nginx[^/]*|httpd[^/]*|\.env[^/]*)$/i;

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // Measures how well the scanner finds what it should, and only that, on the
 // labeled corpus in bench/fixtures/corpus. See bench/README.md and docs/ACCURACY.md.
 //

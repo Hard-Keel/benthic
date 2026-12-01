@@ -1,8 +1,10 @@
-// Container images, read offline from a file or a folder. Nothing is pulled from a registry and
-// nothing in the image is run. What it reads:
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
+// Container images, read from a file, a folder or a registry. Nothing in the image is run. What it reads:
 //
 //   - docker save / podman save archives (.tar, or .tar.gz), OCI image layouts and OCI archives,
-//     and unpacked root filesystems. Layers are applied in order, with deletions (whiteouts).
+//     unpacked root filesystems, and images pulled read-only from a registry (registry.ts). Layers
+//     are applied in order, with deletions (whiteouts). What a layer gave is cached by its digest.
 //   - the system's encryption packages and their versions (Debian, Ubuntu, distroless and Alpine
 //     package lists): OpenSSL, OpenSSH, GnuTLS, NSS, Java, Go and others.
 //   - Go programs' built-in module list and Go version, Node packages under node_modules and
@@ -10,11 +12,15 @@
 //   - SSH, OpenSSL and web server settings, the SSH host keys, certificates and keys outside the
 //     system's list of trusted authorities, the application's own code, and the image's build
 //     history and environment variables, through the same checks as a folder scan.
+//   - programs and shared libraries that carry their own copy of an encryption library, and Java
+//     keystores outside the system's trust store (native.ts).
 
-import { closeSync, createReadStream, createWriteStream, existsSync, lstatSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, rmSync, statSync } from "node:fs";
+import { closeSync, createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createGunzip } from "node:zlib";
+import { createHash } from "node:crypto";
+import { homedir, platform as osPlatform } from "node:os";
+import { createGunzip, gunzipSync, gzipSync } from "node:zlib";
 import * as zlib from "node:zlib";
 import type { Readable } from "node:stream";
 import { knownLibrary, type Library, type LibraryRisk } from "./deps.ts";
@@ -22,6 +28,8 @@ import { runHost, type HostIO } from "./map-host.ts";
 import { ActivityLog } from "./map-activity.ts";
 import { toFinding } from "./map-rank.ts";
 import type { Finding } from "./types.ts";
+import { binaryFormat, embeddedLibraries, readKeystore, type EmbeddedLibrary } from "./native.ts";
+import { materialFindings, pemKeyTypes, pgpKeyTypes } from "./der.ts";
 
 // ---------- tar ----------
 
@@ -165,11 +173,22 @@ export class ImageFS {
   readonly files = new Map<string, Buffer>();
   readonly links = new Map<string, string>(); // symbolic links: path -> target as written
   readonly goBinaries = new Map<string, GoBuild>();
+  /** Programs that carry their own copy of an encryption library. */
+  readonly embedded = new Map<string, EmbeddedLibrary[]>();
   readonly modes = new Map<string, number>();
+
+  private maps(): Map<string, unknown>[] {
+    return [this.files, this.links, this.goBinaries, this.embedded, this.modes];
+  }
+
+  /** Remove everything below a folder (an opaque whiteout), keeping the folder itself. */
+  clear(dir: string): void {
+    for (const m of this.maps()) for (const k of [...m.keys()]) if (k.startsWith(dir + "/")) m.delete(k);
+  }
 
   remove(path: string): void {
     const under = path + "/";
-    for (const m of [this.files, this.links, this.goBinaries, this.modes] as Map<string, unknown>[]) {
+    for (const m of this.maps()) {
       for (const k of [...m.keys()]) if (k === path || k.startsWith(under)) m.delete(k);
     }
   }
@@ -231,6 +250,9 @@ const SYSTEM = /^(usr\/(lib|lib32|lib64|libx32|libexec|share|include|bin|sbin|ga
 // Keys the package manager uses to check downloads: the distribution's own, like the CA list.
 const VENDOR_KEYS = /^(etc\/(apk\/keys|apt\/trusted\.gpg\.d|apt\/keyrings|pki\/rpm-gpg)|usr\/share\/(apk\/keys|keyrings))\//;
 const KEY_FILE = /\.(pem|crt|cer|key|pub|p8|jwk|jwks)$/i;
+/** Java keystores: kept whole and read for their entries (system trust stores are skipped above). */
+const KEYSTORE = /\.(jks|keystore|jceks|p12|pfx)$|(^|\/)(keystore|truststore)$/i;
+const NATIVE_LIB = /\.(so(\.\d+)*|dylib|dll|node)$/;
 const PACKAGE_DIRS = /(^|\/)(node_modules|site-packages|dist-packages|vendor|\.git|__pycache__|\.cache|\.npm|\.cargo\/registry|go\/pkg\/mod)\//;
 const CODE_EXT = /\.(js|mjs|cjs|jsx|ts|mts|cts|tsx|py|rb|go|java|kt|kts|scala|cs|c|cc|cpp|cxx|h|hpp|rs|php|swift|sol|sh|bash|ya?ml|json|toml|ini|conf|cfg|cnf|env|properties|xml|tf|pem|crt|cer|key|pub)$|(^|\/)(dockerfile|\.env[^/]*|nginx\.conf|caddyfile)$/i;
 const MAX_TEXT = 2 * 1024 * 1024;
@@ -247,9 +269,14 @@ export function wanted(h: TarHeader): "keep" | "probe" | "skip" {
   const p = h.name;
   if (SETTINGS.test(p) || PACKAGE_DB.test(p) || CA_BUNDLES.includes(p)) return h.size <= MAX_TEXT ? "keep" : "skip";
   if (NODE_PKG.test(p) || PY_META.test(p)) return h.size <= 512 * 1024 ? "keep" : "skip";
-  if (CA_STORE.test(p) || VENDOR_KEYS.test(p)) return "skip";
-  // Programs: looked at once for a Go module list, then dropped.
+  if (VENDOR_KEYS.test(p)) return h.size <= 512 * 1024 ? "keep" : "skip"; // counted, like the CA list
+  if (CA_STORE.test(p)) return "skip";
+  if (KEYSTORE.test(p) && !PACKAGE_DIRS.test(p)) return h.size <= MAX_TEXT ? "keep" : "skip";
+  // Programs: looked at once for a Go module list and built-in encryption libraries, then dropped.
   if ((h.mode & 0o111) !== 0 && h.size >= 512 * 1024 && h.size <= MAX_PROBE && !/\.(so(\.\d+)*|a|o|py|js|sh)$/.test(p) && !/^(usr\/lib|lib|lib64|usr\/libexec|usr\/share)\//.test(p)) return "probe";
+  // Shared libraries the application brought along; the system's own come from its package list.
+  // /usr/local and /opt are where hand-built copies (OpenSSL from source, say) usually go.
+  if (NATIVE_LIB.test(p) && h.size >= 256 * 1024 && h.size <= MAX_PROBE && !/^(usr\/(lib|lib32|lib64|libx32|libexec|share)|lib|lib32|lib64|libx32)\//.test(p) && !PACKAGE_DIRS.test(p)) return "probe";
   if (SYSTEM.test(p) || PACKAGE_DIRS.test(p)) return "skip";
   // Elsewhere in /etc, only the settings above and keys or certificates someone put there.
   if (p.startsWith("etc/")) return KEY_FILE.test(p) && h.size <= MAX_TEXT ? "keep" : "skip";
@@ -319,8 +346,10 @@ export interface ImageConfig {
 
 export interface LoadedImage {
   fs: ImageFS;
-  format: "docker-archive" | "oci-layout" | "oci-archive" | "folder";
+  format: "docker-archive" | "oci-layout" | "oci-archive" | "folder" | "registry";
   layers: number;
+  /** Layers replayed from the cache instead of read. */
+  cachedLayers?: number;
   platform?: string;
   tags: string[];
   config?: ImageConfig;
@@ -333,16 +362,10 @@ interface Opener {
   has(ref: string): boolean;
 }
 
-/** A layer as a tar stream, whether it is stored as gzip, zstd or plain tar. */
-function layerStream(src: Opener, ref: string, notes: string[]): AsyncIterable<Buffer> | null {
-  const head = src.peek(ref, 4);
-  const raw = src.open(ref);
-  if (!head || !raw) {
-    notes.push(`A layer (${ref}) is missing from the image.`);
-    return null;
-  }
-  if (head[0] === 0x1f && head[1] === 0x8b) return raw.pipe(createGunzip());
-  if (head[0] === 0x28 && head[1] === 0xb5 && head[2] === 0x2f && head[3] === 0xfd) {
+/** Undo a layer's compression (gzip, zstd or none), told by its first bytes or its media type. */
+export function decompressLayer(raw: Readable, kind: "gzip" | "zstd" | "tar", notes: string[]): AsyncIterable<Buffer> | null {
+  if (kind === "gzip") return raw.pipe(createGunzip());
+  if (kind === "zstd") {
     const z = (zlib as unknown as { createZstdDecompress?: () => NodeJS.ReadWriteStream }).createZstdDecompress;
     if (!z) {
       notes.push("A layer is zstd-compressed and this Node.js can't read it (Node 22.15 or later can), so it was skipped.");
@@ -354,8 +377,78 @@ function layerStream(src: Opener, ref: string, notes: string[]): AsyncIterable<B
   return raw;
 }
 
-/** Apply one layer to the filesystem: deletions first, then its files. */
-async function applyLayer(fs: ImageFS, stream: AsyncIterable<Buffer>): Promise<void> {
+function compressionOf(head: Buffer): "gzip" | "zstd" | "tar" {
+  if (head[0] === 0x1f && head[1] === 0x8b) return "gzip";
+  if (head[0] === 0x28 && head[1] === 0xb5 && head[2] === 0x2f && head[3] === 0xfd) return "zstd";
+  return "tar";
+}
+
+/**
+ * What one layer did to the filesystem, in order. Replaying the list gives the same result as reading
+ * the layer again, so it is what the layer cache keeps.
+ */
+export type LayerEvent =
+  | { op: "clear"; dir: string }
+  | { op: "remove"; path: string }
+  | { op: "link"; path: string; target: string }
+  | { op: "hardlink"; path: string; target: string }
+  | { op: "file"; path: string; mode: number; data: Buffer }
+  | { op: "program"; path: string; mode: number; go?: GoBuild; embedded?: EmbeddedLibrary[] };
+
+export function play(fs: ImageFS, e: LayerEvent): void {
+  switch (e.op) {
+    case "clear":
+      fs.clear(e.dir);
+      return;
+    case "remove":
+      fs.remove(e.path);
+      return;
+    case "link":
+      fs.remove(e.path);
+      fs.links.set(e.path, e.target);
+      return;
+    case "hardlink": {
+      fs.remove(e.path);
+      const t = norm(e.target);
+      const data = fs.files.get(t);
+      if (data) fs.files.set(e.path, data);
+      const go = fs.goBinaries.get(t);
+      if (go) fs.goBinaries.set(e.path, go);
+      const emb = fs.embedded.get(t);
+      if (emb) fs.embedded.set(e.path, emb);
+      const mode = fs.modes.get(t);
+      if (mode !== undefined) fs.modes.set(e.path, mode);
+      return;
+    }
+    case "file":
+      fs.remove(e.path);
+      fs.files.set(e.path, e.data);
+      fs.modes.set(e.path, e.mode);
+      return;
+    case "program":
+      fs.remove(e.path);
+      fs.modes.set(e.path, e.mode);
+      if (e.go) fs.goBinaries.set(e.path, e.go);
+      if (e.embedded?.length) fs.embedded.set(e.path, e.embedded);
+      return;
+  }
+}
+
+/** A program or shared library, looked at once: its Go module list and any encryption library built in. */
+export function probeProgram(path: string, mode: number, data: Buffer): LayerEvent {
+  if (!binaryFormat(data)) return { op: "program", path, mode };
+  const go = goBuildInfo(data) ?? undefined;
+  const embedded = embeddedLibraries(data, path);
+  return { op: "program", path, mode, ...(go ? { go } : {}), ...(embedded.length ? { embedded } : {}) };
+}
+
+/** Apply one layer to the filesystem: deletions first, then its files. Returns what it did. */
+export async function applyLayer(fs: ImageFS, stream: AsyncIterable<Buffer>): Promise<LayerEvent[]> {
+  const events: LayerEvent[] = [];
+  const emit = (e: LayerEvent) => {
+    play(fs, e);
+    events.push(e);
+  };
   const choices = new Map<string, "keep" | "probe" | "skip">();
   await readTar(
     stream,
@@ -368,38 +461,117 @@ async function applyLayer(fs: ImageFS, stream: AsyncIterable<Buffer>): Promise<v
       const name = h.name.replace(/\/$/, "");
       const base = name.split("/").pop() ?? "";
       const dir = name.slice(0, name.length - base.length).replace(/\/$/, "");
-      if (base === ".wh..wh..opq") {
-        // An opaque folder: everything below it from earlier layers is gone.
-        for (const m of [fs.files, fs.links, fs.goBinaries, fs.modes] as Map<string, unknown>[]) for (const k of [...m.keys()]) if (k.startsWith(dir + "/")) m.delete(k);
-        return;
-      }
-      if (base.startsWith(".wh.")) {
-        fs.remove((dir ? dir + "/" : "") + base.slice(4));
-        return;
-      }
+      // An opaque folder: everything below it from earlier layers is gone.
+      if (base === ".wh..wh..opq") return emit({ op: "clear", dir });
+      if (base.startsWith(".wh.")) return emit({ op: "remove", path: (dir ? dir + "/" : "") + base.slice(4) });
       if (h.type === "5") return;
-      fs.remove(name);
-      if (h.type === "2") {
-        fs.links.set(name, h.linkname);
-        return;
-      }
-      if (h.type === "1") {
-        const src = fs.files.get(norm(h.linkname));
-        if (src) fs.files.set(name, src);
-        return;
-      }
-      if (!data) return;
-      fs.modes.set(name, h.mode);
-      if (choices.get(h.name) === "probe") {
-        if (data[0] === 0x7f && data[1] === 0x45) {
-          const go = goBuildInfo(data);
-          if (go) fs.goBinaries.set(name, go);
-        }
-        return;
-      }
-      fs.files.set(name, data);
+      if (h.type === "2") return emit({ op: "link", path: name, target: h.linkname });
+      if (h.type === "1") return emit({ op: "hardlink", path: name, target: h.linkname });
+      if (!data) return emit({ op: "remove", path: name }); // replaced by a file this scan doesn't read
+      if (choices.get(h.name) === "probe") return emit(probeProgram(name, h.mode, data));
+      emit({ op: "file", path: name, mode: h.mode, data });
     },
   );
+  return events;
+}
+
+// ---------- layer cache ----------
+
+/**
+ * Where layers already read are kept, by digest: a layer with the same digest has the same bytes, so
+ * an image that shares its base with one scanned before only reads its own layers. Only layers whose
+ * bytes were checked against their digest are written.
+ */
+export function layerCacheDir(): string {
+  if (process.env.QUANTUM_SCAN_CACHE) return process.env.QUANTUM_SCAN_CACHE;
+  const base = osPlatform() === "win32" ? process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local") : process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache");
+  return join(base, "hard-keel-quantum-scan", "layers");
+}
+
+/**
+ * Bumped whenever what a layer's events hold changes (what a program probe looks for, say), so a
+ * development build never replays answers an older build of the same version gave.
+ */
+const CACHE_FORMAT = 3;
+
+/** The cache's entries change when the scanner does, so a newer scanner reads every layer again. */
+function cacheFile(digest: string, scanner: string): string | null {
+  const m = digest.match(/^sha256:([0-9a-f]{64})$/);
+  return m ? join(layerCacheDir(), `${scanner.replace(/[^\w.-]/g, "_")}-f${CACHE_FORMAT}`, `${m[1]}.json.gz`) : null;
+}
+
+type Stored = Omit<LayerEvent, "data"> & { data?: string };
+
+export function readLayerCache(digest: string, scanner: string): LayerEvent[] | null {
+  const f = cacheFile(digest, scanner);
+  if (!f || !existsSync(f)) return null;
+  try {
+    const list = JSON.parse(gunzipSync(readFileSync(f)).toString("utf8")) as Stored[];
+    return list.map((e) => (e.op === "file" ? { ...e, data: Buffer.from(e.data ?? "", "base64") } : e) as LayerEvent);
+  } catch {
+    return null; // a damaged entry is read again from the image
+  }
+}
+
+export function writeLayerCache(digest: string, scanner: string, events: LayerEvent[]): void {
+  const f = cacheFile(digest, scanner);
+  if (!f) return;
+  try {
+    mkdirSync(join(f, ".."), { recursive: true });
+    const body = gzipSync(JSON.stringify(events.map((e) => (e.op === "file" ? { ...e, data: e.data.toString("base64") } : e))));
+    const tmp = `${f}.${process.pid}.tmp`;
+    writeFileSync(tmp, body, { mode: 0o600 });
+    renameSync(tmp, f);
+  } catch {
+    // The cache only saves time; a scan never fails because of it.
+  }
+}
+
+export interface LayerCacheOptions {
+  /** The scanner's version; entries from other versions aren't used. */
+  scanner: string;
+  enabled: boolean;
+}
+
+/** Read a layer, or replay it from the cache. The stream is opened only when it has to be read. */
+export async function readLayer(
+  fs: ImageFS,
+  digest: string | undefined,
+  open: () => Promise<{ raw: Readable; kind: "gzip" | "zstd" | "tar" } | null> | { raw: Readable; kind: "gzip" | "zstd" | "tar" } | null,
+  cache: LayerCacheOptions | undefined,
+  notes: string[],
+  stats: { cached: number },
+): Promise<boolean> {
+  if (digest && cache?.enabled) {
+    const hit = readLayerCache(digest, cache.scanner);
+    if (hit) {
+      for (const e of hit) play(fs, e);
+      stats.cached++;
+      return true;
+    }
+  }
+  const o = await open();
+  if (!o) return false;
+  const hash = createHash("sha256");
+  o.raw.on("data", (c: Buffer) => hash.update(c));
+  const stream = decompressLayer(o.raw, o.kind, notes);
+  if (!stream) return false;
+  const events = await applyLayer(fs, stream);
+  // The tar can end before the compressed stream does; read the rest so the digest covers every byte.
+  if (!o.raw.readableEnded && !o.raw.destroyed) {
+    o.raw.unpipe();
+    await new Promise<void>((resolve, reject) => {
+      o.raw.once("end", resolve);
+      o.raw.once("error", reject);
+      o.raw.resume();
+    });
+  }
+  if (digest) {
+    const got = `sha256:${hash.digest("hex")}`;
+    if (got !== digest) throw new Error(`A layer's contents don't match its digest (${digest}); the image may be damaged or changed. Nothing from this scan was cached.`);
+    if (cache?.enabled) writeLayerCache(digest, cache.scanner, events);
+  }
+  return true;
 }
 
 function readJson(src: Opener, ref: string): Promise<unknown> {
@@ -424,7 +596,7 @@ function blobRef(digest: string): string {
   return `blobs/${alg}/${hex}`;
 }
 
-function configOf(raw: unknown): { config: ImageConfig; platform?: string } {
+export function configOf(raw: unknown): { config: ImageConfig; platform?: string } {
   const c = (raw ?? {}) as { config?: { Env?: string[]; WorkingDir?: string; User?: string }; history?: { created_by?: string }[]; os?: string; architecture?: string; variant?: string };
   return {
     config: {
@@ -454,7 +626,7 @@ async function ociManifest(open: Opener, index: unknown, notes: string[], depth 
   return { manifest: { config: doc.config, layers: doc.layers }, tags };
 }
 
-async function loadFromOpener(src: Opener, format: "docker-archive" | "oci-layout" | "oci-archive"): Promise<LoadedImage> {
+async function loadFromOpener(src: Opener, format: "docker-archive" | "oci-layout" | "oci-archive", cache?: LayerCacheOptions): Promise<LoadedImage> {
   const has = (ref: string) => src.has(ref);
   const open = src;
   const fs = new ImageFS();
@@ -477,13 +649,29 @@ async function loadFromOpener(src: Opener, format: "docker-archive" | "oci-layou
     if (has(blobRef(manifest.config.digest))) cfg = configOf(await readJson(open, blobRef(manifest.config.digest)));
   }
   let read = 0;
+  const stats = { cached: 0 };
   for (const ref of layers) {
-    const s = layerStream(src, ref, notes);
-    if (!s) continue;
-    await applyLayer(fs, s);
-    read++;
+    // Newer archives name each layer by its digest; older docker save archives don't.
+    const hex = norm(ref).match(/^blobs\/sha256\/([0-9a-f]{64})$/)?.[1];
+    const ok = await readLayer(
+      fs,
+      hex ? `sha256:${hex}` : undefined,
+      () => {
+        const head = src.peek(ref, 4);
+        const raw = src.open(ref);
+        if (!head || !raw) {
+          notes.push(`A layer (${ref}) is missing from the image.`);
+          return null;
+        }
+        return { raw, kind: compressionOf(head) };
+      },
+      cache,
+      notes,
+      stats,
+    );
+    if (ok) read++;
   }
-  return { fs, format, layers: read, platform: cfg?.platform, tags, config: cfg?.config, notes };
+  return { fs, format, layers: read, ...(stats.cached ? { cachedLayers: stats.cached } : {}), platform: cfg?.platform, tags, config: cfg?.config, notes };
 }
 
 /** Index a tar file's entries by name, so each one can be read on its own. */
@@ -529,7 +717,7 @@ function isGzipFile(file: string): boolean {
 }
 
 /** Read an image from a docker save or OCI archive, an OCI layout folder, or an unpacked root filesystem. */
-export async function loadImage(input: string): Promise<LoadedImage> {
+export async function loadImage(input: string, cache?: LayerCacheOptions): Promise<LoadedImage> {
   if (!existsSync(input)) throw new Error(`Can't scan ${input}: there is no such file or folder. Save an image first, for example: docker save myapp:latest -o myapp.tar`);
   const st = statSync(input);
   if (st.isDirectory()) {
@@ -540,8 +728,8 @@ export async function loadImage(input: string): Promise<LoadedImage> {
       open: (ref) => (has(ref) ? createReadStream(at(ref)) : null),
       peek: (ref, n) => (has(ref) ? readBytes(at(ref), 0, n) : null),
     };
-    if (has("index.json") && (has("oci-layout") || has("blobs"))) return loadFromOpener(src, "oci-layout");
-    if (has("manifest.json")) return loadFromOpener(src, "docker-archive");
+    if (has("index.json") && (has("oci-layout") || has("blobs"))) return loadFromOpener(src, "oci-layout", cache);
+    if (has("manifest.json")) return loadFromOpener(src, "docker-archive", cache);
     return loadFolder(input);
   }
   let file = input;
@@ -570,7 +758,7 @@ export async function loadImage(input: string): Promise<LoadedImage> {
         return e ? readBytes(file, e.offset, Math.min(n, e.size)) : null;
       },
     };
-    return await loadFromOpener(src, index.has("manifest.json") ? "docker-archive" : "oci-archive");
+    return await loadFromOpener(src, index.has("manifest.json") ? "docker-archive" : "oci-archive", cache);
   } finally {
     if (tmp) rmSync(tmp, { recursive: true, force: true });
   }
@@ -620,10 +808,7 @@ function loadFolder(root: string): LoadedImage {
         continue;
       }
       if (c === "probe") {
-        if (data[0] === 0x7f && data[1] === 0x45) {
-          const go = goBuildInfo(data);
-          if (go) fs.goBinaries.set(p, go);
-        }
+        play(fs, probeProgram(p, h.mode, data));
         continue;
       }
       fs.files.set(p, data);
@@ -740,6 +925,10 @@ export function judgePackage(name: string, version: string): Judged | null {
   if (/^(libmbedtls\d*|libmbedcrypto\d*|mbedtls)$/.test(n)) return { product: "Mbed TLS", provides: "TLS, RSA, ECC", risk: "check" };
   if (/^(libwolfssl\d*|wolfssl)$/.test(n)) return { product: "wolfSSL", provides: "TLS; post-quantum options depend on how it was built", risk: "check" };
   if (/^(libgnupg|gnupg|gnupg2|gpg)$/.test(n)) return { product: "GnuPG", provides: "OpenPGP with RSA and ECC", risk: "quantum-vulnerable" };
+  if (n === "aws-lc") return { product: "AWS-LC", provides: "TLS, RSA, ECDSA; recent releases add ML-KEM", risk: "check" };
+  if (n === "boringssl") return { product: "BoringSSL", provides: "TLS, RSA, ECDSA; recent builds add ML-KEM hybrid key exchange", risk: "check" };
+  if (n === "libressl") return { product: "LibreSSL", provides: "TLS, RSA, ECDSA; check its release notes for ML-KEM support", risk: "check" };
+  if (n === "ring") return { product: "ring (Rust)", provides: "RSA, ECDSA, Ed25519, X25519; no post-quantum methods", risk: "quantum-vulnerable" };
   if (/^(liboqs\d*|liboqs)$/.test(n)) return { product: "liboqs", provides: "Post-quantum algorithms (Open Quantum Safe)", risk: "quantum-safe" };
   if (/^(oqs-provider|openssl-oqs-provider)$/.test(n)) return { product: "oqs-provider", provides: "Post-quantum algorithms for OpenSSL 3", risk: "quantum-safe" };
   return null;
@@ -764,8 +953,15 @@ export interface ImageSummary {
   layers: number;
   filesRead: number;
   trustedAuthorities: number; // certificates in the system's trust list, counted
+  /** The package manager's signing keys, counted by type ("RSA 4096": 12). */
+  signingKeys?: Record<string, number>;
   system: { product: string; package: string; version: string; risk: LibraryRisk; provides: string }[];
   goPrograms: { path: string; goVersion: string; risk: LibraryRisk }[];
+  /** Programs and libraries that carry their own copy of an encryption library. */
+  builtIn: { path: string; product: string; version?: string; risk: LibraryRisk; provides: string }[];
+  /** Java keystores outside the system's trust store. */
+  keystores: { path: string; format: string; privateKeys: number; certificates: number; sealed: boolean }[];
+  cachedLayers?: number;
   notes: string[];
 }
 
@@ -851,6 +1047,54 @@ export function imageScanInput(img: LoadedImage, label: string): ImageScanInput 
     }
   }
 
+  // Encryption libraries compiled into programs, which no package list shows.
+  const builtIn: ImageSummary["builtIn"] = [];
+  for (const [path, libs] of fs.embedded) {
+    for (const l of libs) {
+      const j = judgePackage(l.package, l.version ?? "");
+      if (!j) continue;
+      builtIn.push({ path, product: j.product, ...(l.version ? { version: l.version } : {}), risk: j.risk, provides: j.provides });
+      libraries.push({ name: l.package, ...(l.version ? { version: l.version } : {}), ecosystem: "generic", file: path, line: 0, provides: `${j.product}, built into the program: ${j.provides}`, risk: j.risk });
+    }
+  }
+
+  // Java keystores: private keys stored in the image, and the certificates kept in the clear with them.
+  const keystores: ImageSummary["keystores"] = [];
+  const storeFindings: Finding[] = [];
+  for (const [path, data] of fs.files) {
+    if (!KEYSTORE.test(path)) continue;
+    const ks = readKeystore(data);
+    if (!ks) continue;
+    const keys = ks.entries.filter((e) => e.kind !== "trusted-certificate");
+    keystores.push({ path, format: ks.format, privateKeys: keys.length, certificates: ks.entries.reduce((n, e) => n + e.certificates.length, 0), sealed: ks.sealed });
+    if (keys.length || ks.format === "PKCS12") {
+      const what = keys.length ? `${keys.length} private or secret key${keys.length === 1 ? "" : "s"}` : "keys behind its password";
+      storeFindings.push({
+        kind: "secret",
+        ruleId: "image-keystore",
+        title: `${ks.format} keystore with ${what} stored in the image`,
+        algorithm: `${ks.format} keystore`,
+        primitive: "credential",
+        risk: "secret",
+        severity: "high",
+        file: path,
+        line: 1,
+        snippet: keys.length ? `${ks.format}: ${keys.map((k) => k.alias).slice(0, 5).join(", ")}${keys.length > 5 ? ", ..." : ""}` : `${ks.format} keystore`,
+        fix: "Anyone who pulls the image has the keystore, and its password is often in the image too. Mount it at run time from a secret store, and replace the keys it held.",
+      });
+    }
+    // Each certificate once, judged like a PEM certificate.
+    const seen = new Set<string>();
+    for (const e of ks.entries) {
+      for (const c of e.certificates) {
+        const id = `${c.material.subject}|${c.material.notAfter}|${c.key?.algorithm}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        storeFindings.push(...materialFindings(path, 1, "CERTIFICATE", c).findings.map((f) => ({ ...f, snippet: `${ks.format} entry "${e.alias}": ${f.snippet.replace(/^-----BEGIN CERTIFICATE-----\s*/, "")}`.slice(0, 160) })));
+      }
+    }
+  }
+
   // Node and Python packages that came with the image.
   for (const [path, data] of fs.files) {
     if (NODE_PKG.test(path)) {
@@ -880,10 +1124,18 @@ export function imageScanInput(img: LoadedImage, label: string): ImageScanInput 
     }
   }
 
+  // The distribution's package signing keys: counted by type, like the trust list.
+  const signingKeys: Record<string, number> = {};
+  for (const [path, data] of fs.files) {
+    if (!VENDOR_KEYS.test(path)) continue;
+    const types = data.includes(0) || /\.gpg$/.test(path) || data.includes("BEGIN PGP") ? pgpKeyTypes(data) : pemKeyTypes(data.toString("utf8"));
+    for (const t of types) signingKeys[t] = (signingKeys[t] ?? 0) + 1;
+  }
+
   // Everything else goes through the folder scan's checks.
   for (const [path, data] of fs.files) {
-    if (PACKAGE_DB.test(path) || NODE_PKG.test(path) || PY_META.test(path) || CA_BUNDLES.includes(path) || path.endsWith("os-release")) continue;
-    if (data.includes(0)) continue; // binary
+    if (PACKAGE_DB.test(path) || NODE_PKG.test(path) || PY_META.test(path) || CA_BUNDLES.includes(path) || VENDOR_KEYS.test(path) || path.endsWith("os-release")) continue;
+    if (data.includes(0) || KEYSTORE.test(path)) continue; // binary
     // SSH public keys are read by the host checks below, for their type and size.
     if (/^(etc\/ssh|root\/\.ssh)\/[^/]+\.pub$/.test(path) || path === "root/.ssh/authorized_keys") continue;
     files.push({ path, content: data.toString("utf8") });
@@ -893,13 +1145,14 @@ export function imageScanInput(img: LoadedImage, label: string): ImageScanInput 
   // SSH server settings and host keys, and the OpenSSL policy, as map checks them on a machine.
   const ssh = pkgs.find((p) => /^openssh(-server)?$/.test(p.name)) ?? pkgs.find((p) => /^openssh/.test(p.name));
   const host = runHost(new ActivityLog(), imageHostIO(fs, ssh?.version));
-  const findings = host.findings.map((f) => {
+  const hostFindings = host.findings.map((f) => {
     const file = norm(f.target);
     // Point at the setting where there is one, otherwise the file's first line.
     const lines = (fs.read(file) ?? "").split(/\r?\n/);
     const at = /^ssh-/.test(f.ruleId) ? lines.findIndex((l) => /^\s*(KexAlgorithms|Ciphers|MACs|HostKeyAlgorithms)\s/i.test(l)) : -1;
     return { ...toFinding(f), file, line: at >= 0 ? at + 1 : fs.read(file) !== null ? 1 : 0 };
   });
+  const findings = [...hostFindings, ...storeFindings];
 
   const summary: ImageSummary = {
     image: label,
@@ -910,9 +1163,13 @@ export function imageScanInput(img: LoadedImage, label: string): ImageScanInput 
     layers: img.layers,
     filesRead: files.length,
     trustedAuthorities,
+    ...(Object.keys(signingKeys).length ? { signingKeys } : {}),
     system,
     goPrograms,
-    notes: [...img.notes, "Java archives (.jar) and programs in other compiled languages aren't opened yet."],
+    builtIn,
+    keystores,
+    ...(img.cachedLayers ? { cachedLayers: img.cachedLayers } : {}),
+    notes: [...img.notes, "Java archives (.jar) aren't opened yet. Compiled programs are read for built-in encryption libraries by their version text, so a stripped or unusual build can be missed."],
   };
   return { files, libraries, findings, summary };
 }
@@ -922,7 +1179,17 @@ export function imageText(s: ImageSummary): string {
   const out: string[] = [];
   const name = s.tags[0] ?? s.image;
   out.push(`Image: ${name}${s.platform ? ` (${s.platform})` : ""}${s.os ? `, ${s.os}` : ""}`);
-  out.push(`  ${s.layers ? `${s.layers} layer${s.layers === 1 ? "" : "s"}, ` : ""}${s.filesRead} files checked${s.trustedAuthorities ? `, ${s.trustedAuthorities} trusted authority certificates in the system list (not listed one by one)` : ""}`);
+  out.push(`  ${s.layers ? `${s.layers} layer${s.layers === 1 ? "" : "s"}${s.cachedLayers ? ` (${s.cachedLayers} from the cache)` : ""}, ` : ""}${s.filesRead} files checked${s.trustedAuthorities ? `, ${s.trustedAuthorities} trusted authority certificates in the system list (not listed one by one)` : ""}`);
+  if (s.signingKeys) {
+    const kinds = Object.entries(s.signingKeys).sort((x, y) => y[1] - x[1]);
+    const total = kinds.reduce((n, [, c]) => n + c, 0);
+    const list = kinds.map(([t, c]) => `${c} ${t}`);
+    const said = list.length > 1 ? `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}` : list[0];
+    // Post-quantum and hybrid keys (ML-DSA, SLH-DSA, ML-KEM) hold up; the classical ones don't.
+    const breakable = kinds.filter(([t]) => !/ML-DSA|SLH-DSA|ML-KEM/.test(t)).reduce((n, [, c]) => n + c, 0);
+    const verdict = breakable === total ? ", all quantum-breakable" : breakable ? `, ${breakable} quantum-breakable` : ", all post-quantum";
+    out.push(`  ${total} package signing key${total === 1 ? "" : "s"} from the distribution (${said})${verdict}; the distribution replaces them, so they're counted, not listed`);
+  }
   const mark = (r: LibraryRisk) => (r === "quantum-vulnerable" ? "needs an update" : r === "mixed" ? "has post-quantum options" : r === "quantum-safe" ? "quantum-safe" : "check");
   if (s.system.length) {
     out.push("", "System encryption packages:");
@@ -935,6 +1202,15 @@ export function imageText(s: ImageSummary): string {
     out.push("", "Go programs:");
     for (const g of s.goPrograms.slice(0, 10)) out.push(`  /${g.path}: built with ${g.goVersion}, ${mark(g.risk)}`);
     if (s.goPrograms.length > 10) out.push(`  and ${s.goPrograms.length - 10} more`);
+  }
+  if (s.builtIn.length) {
+    out.push("", "Encryption built into programs:");
+    for (const b of s.builtIn.slice(0, 10)) out.push(`  /${b.path}: ${b.product}${b.version ? ` ${b.version}` : ""}, ${mark(b.risk)}. ${b.provides}`);
+    if (s.builtIn.length > 10) out.push(`  and ${s.builtIn.length - 10} more`);
+  }
+  if (s.keystores.length) {
+    out.push("", "Java keystores:");
+    for (const k of s.keystores.slice(0, 10)) out.push(`  /${k.path}: ${k.format}, ${k.privateKeys} private or secret key${k.privateKeys === 1 ? "" : "s"}, ${k.certificates} certificate${k.certificates === 1 ? "" : "s"}${k.sealed ? " (some entries are behind its password and weren't read)" : ""}`);
   }
   if (s.notes.length) {
     out.push("", "Not covered:");

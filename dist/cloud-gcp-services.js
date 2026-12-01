@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // Google Cloud beyond KMS: load balancer TLS policies and certificates, and Cloud SQL connections.
 // Every call lists settings.
 import { certFromPem, oldTls, plainTraffic } from "./cloud-aws-services.js";

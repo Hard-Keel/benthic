@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // Your own policy in YAML, SonarQube output, and comparing two encryption inventories.
 import { test } from "node:test";
 import assert from "node:assert/strict";

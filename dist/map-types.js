@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // Types for the encryption map: one picture of encryption across code, websites and machines.
 export const TIER_TITLES = {
     1: "Broken now",

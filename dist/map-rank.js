@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // Ranks every finding by what breaks first, and turns code findings into map findings.
 export function tierOf(f) {
     if (f.risk !== "quantum-vulnerable")

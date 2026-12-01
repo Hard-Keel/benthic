@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // Detection rules for quantum-vulnerable and already-weak cryptography.
 // Each rule is a line-level regex scoped to a set of file languages.
 import { sshKeyDetail } from "./der.js";
@@ -98,10 +100,14 @@ function jwkAlgorithm(kty, line) {
 }
 const ETH = { curve: "secp256k1" };
 const CODE_AND_CONFIG = ["js", "python", "go", "java", "config"];
-/** The hash a JOSE signature name fixes: ES256 signs over SHA-256, ES384 over SHA-384, ES512 over SHA-512. */
+/** The hash and curve a JOSE signature name fixes: ES256 signs over SHA-256 on P-256, and so on. */
 function joseHash(alg) {
-    const m = alg.toUpperCase().match(/^ES(256|384|512)K?$/);
-    return m ? { hash: `SHA-${m[1]}` } : {};
+    const m = alg.toUpperCase().match(/^ES(256|384|512)(K?)$/);
+    if (!m)
+        return {};
+    // RFC 7518 and RFC 8812 tie each ES name to one curve: ES256 is P-256, ES384 P-384, ES512 P-521, ES256K secp256k1.
+    const curve = m[2] ? "secp256k1" : { "256": "P-256", "384": "P-384", "512": "P-521" }[m[1]];
+    return { hash: `SHA-${m[1]}`, curve };
 }
 /** The hash a signature name like SHA256withECDSA fixes. */
 function hashIn(text) {
@@ -145,7 +151,7 @@ export const CRYPTO_RULES = [
     { id: "jose-key-encryption", langs: ["js", "python", "java", "go"], pattern: /['"`](RSA-OAEP(?:-256|-384|-512)?|RSA1_5|ECDH-ES(?:\+A(?:128|192|256)KW)?)['"`]/, algorithm: (m) => (m[1].startsWith("ECDH") ? "ECDH" : "RSA encryption") },
     // A TLS group list in code replaces the library default, which in current Node.js includes hybrid ML-KEM.
     { id: "js-tls-ecdh-curve", langs: ["js"], pattern: /\becdhCurve\s*:\s*['"`]([^'"`]+)['"`]/, algorithm: (m) => (groupsLackMlkem(m[1]) ? "TLS key exchange" : null) },
-    { id: "js-forge-rsa", langs: ["js"], pattern: /\bpki\.rsa\.generateKeyPair\s*\(/, algorithm: "RSA", keySize: /generateKeyPair\s*\(\s*(?:\{\s*bits\s*:\s*)?(\d{3,5})/ },
+    { id: "js-forge-rsa", langs: ["js"], pattern: /\bpki\.rsa\.(?:generateKeyPair|createKeyPairAsync)\s*\(/, algorithm: "RSA", keySize: /generateKeyPair\s*\(\s*(?:\{\s*bits\s*:\s*)?(\d{3,5})/ },
     { id: "js-node-rsa", langs: ["js"], pattern: /\bnew\s+NodeRSA\s*\(/, algorithm: "RSA", keySize: /\bb\s*:\s*(\d{3,5})/ },
     { id: "js-weak-hash", langs: ["js"], pattern: /\bcreateHash\s*\(\s*['"`](md5|sha1)['"`]|\bcreateHmac\s*\(\s*['"`](md5|sha1)['"`]|\bsubtle\.digest\s*\(\s*['"`](SHA-1)['"`]/i, algorithm: (m) => hashOrCipher(m[1] ?? m[2] ?? m[3]) },
     { id: "js-weak-cipher", langs: ["js"], pattern: /\bcreateCipheriv\s*\(\s*['"`]((?:des[a-z0-9-]*)|(?:rc4[a-z0-9-]*)|(?:aes-\d+-ecb))['"`]/i, algorithm: (m) => hashOrCipher(m[1]) },
@@ -172,6 +178,11 @@ export const CRYPTO_RULES = [
     { id: "go-tls-old", langs: ["go"], pattern: /\bMinVersion\s*:\s*tls\.VersionTLS1[01]\b/, algorithm: "TLS 1.0/1.1" },
     // ---------- Java / Kotlin ----------
     { id: "java-keypairgen", langs: ["java"], pattern: /KeyPairGenerator\.getInstance\s*\(\s*"([A-Za-z0-9]+)"/, algorithm: (m) => keyType(m[1]) },
+    // KeyFactory turns encoded bytes into a key of that type (SecretKeyFactory is symmetric and stays out).
+    { id: "java-keyfactory", langs: ["java"], pattern: /(?<![A-Za-z])KeyFactory\.getInstance\s*\(\s*"([A-Za-z0-9]+)"/, algorithm: (m) => keyType(m[1]) },
+    // A signature or key name handed back or stored for later, like return "SHA256withECDSA"; getInstance lines have their own rules.
+    { id: "java-signature-name", langs: ["java"], pattern: /(?<!getInstance\s*\(\s*)"[A-Za-z0-9]*with(RSA|ECDSA|DSA)(?:andMGF1)?"/, algorithm: (m) => (m[1] === "RSA" ? "RSA signature" : m[1]), detail: (m) => hashIn(m[0]) },
+    { id: "java-eddsa-name", langs: ["java"], pattern: /(?<!getInstance\s*\(\s*)"(Ed25519|Ed448)"/, algorithm: (m) => m[1] },
     { id: "java-keyagreement", langs: ["java"], pattern: /KeyAgreement\.getInstance\s*\(\s*"([A-Za-z0-9]+)"/, algorithm: (m) => (keyType(m[1]) === "ECDSA" ? "ECDH" : keyType(m[1])) },
     { id: "java-signature", langs: ["java"], pattern: /Signature\.getInstance\s*\(\s*"[A-Za-z0-9]*with(RSA|ECDSA|DSA)[A-Za-z0-9/]*"/, algorithm: (m) => (m[1] === "RSA" ? "RSA signature" : m[1]), detail: (m) => hashIn(m[0]) },
     { id: "java-signature-ed", langs: ["java"], pattern: /Signature\.getInstance\s*\(\s*"(Ed25519|Ed448|EdDSA)"/, algorithm: (m) => (m[1] === "Ed448" ? "Ed448" : "Ed25519") },

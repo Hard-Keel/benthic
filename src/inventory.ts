@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // The full encryption inventory: every algorithm the code uses, not only the ones to fix.
 // Findings cover what quantum computers will break or what is weak now. This records the rest
 // (AES, ChaCha20, SHA-2, SHA-3, HMAC, key derivation, and post-quantum algorithms) with key length,

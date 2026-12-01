@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // Who holds the keys to your cloud data. Reads Terraform/OpenTofu and CloudFormation for storage,
 // databases and backups, and notes where the cloud provider holds the encryption keys.
 // Provider-held keys protect against a stolen disk, not against the provider, an insider there,

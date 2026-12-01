@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // Written to be hard: other libraries, wrappers and look-alike words.
 import forge from "node-forge";
 import { SignJWT } from "jose";

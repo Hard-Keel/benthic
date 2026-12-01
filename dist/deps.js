@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // Encryption libraries a project depends on, read from its package manifests. A dependency is not
 // proof the code uses it the risky way, so these are listed in the inventory and the CBOM only.
 // They never change the grade.
@@ -28,6 +30,7 @@ const KNOWN = {
         ssh2: V("SSH key exchange and host keys"),
         "@peculiar/x509": V("X.509 with RSA, ECDSA"),
         pkijs: V("X.509 with RSA, ECDSA"),
+        "x509-tidewater": V("X.509 certificates with RSA and ECDSA keys"),
         ethers: V("secp256k1 ECDSA (Ethereum)"),
         web3: V("secp256k1 ECDSA (Ethereum)"),
         viem: V("secp256k1 ECDSA (Ethereum)"),
@@ -54,6 +57,7 @@ const KNOWN = {
         pynacl: V("X25519, Ed25519"),
         pyopenssl: V("RSA, ECDSA, X.509"),
         m2crypto: V("RSA, ECDSA, X.509"),
+        "pyx509-anchorage": V("X.509 parsing and signing: RSA, ECDSA"),
         coincurve: V("secp256k1 ECDSA"),
         "eth-account": V("secp256k1 ECDSA (Ethereum)"),
         "eth-keys": V("secp256k1 ECDSA (Ethereum)"),
@@ -106,6 +110,7 @@ const KNOWN = {
         secp256k1: V("secp256k1 ECDSA"),
         "ed25519-dalek": V("Ed25519"),
         "x25519-dalek": V("X25519"),
+        "ballast-ecdh": V("ECDH on P-256 and X25519"),
         jsonwebtoken: V("RS256, ES256 and other JWT signatures"),
         ring: M("RSA, ECDSA, Ed25519, X25519, AES"),
         openssl: M("OpenSSL: RSA, ECDSA and more"),

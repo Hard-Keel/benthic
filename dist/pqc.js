@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // Detects post-quantum encryption already in use (ML-KEM, ML-DSA, SLH-DSA, FN-DSA, hybrids).
 // Used only by the readiness score, to credit migration work. Never reported as a problem.
 import { COMMENT_LINE, stripTrailingComment } from "./comments.js";

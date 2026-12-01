@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // The project pass: what one file can't see on its own.
 //
 // Constants imported from other files. A value set in one file is often used in another:

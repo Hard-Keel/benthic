@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // Text that names an algorithm without using it: sentences in strings, translation catalogs, and the
 // rows of a detection table (a scanner's own list of what to look for, or a list of findings).
 // "Your files are protected with ML-KEM-768" is a label shown to people; { name: "ECDH", severity: "high" }

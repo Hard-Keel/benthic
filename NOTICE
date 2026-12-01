@@ -1,4 +1,16 @@
 Hard Keel Quantum Scan
 Copyright 2026 Hard Keel (https://hardkeel.com)
 
-Licensed under the Apache License, Version 2.0. See LICENSE.
+Licensed under the PolyForm Shield License 1.0.0. See LICENSE.
+
+Reports, CBOMs, SARIF files and other output the scanner makes are yours to
+use however you want. The license covers the scanner's code only.
+
+Versions 0.7.0 and earlier were released under the Apache License, Version 2.0,
+and remain under it.
+
+This repository also includes copies of the CycloneDX 1.6 JSON schemas, as published, in scripts/cyclonedx-1.6
+(bom-1.6.schema.json, jsf-0.82.schema.json, spdx.schema.json), used only to check the CBOM files
+that tests write. They are not part of the npm package.
+  From the CycloneDX project (OWASP Foundation). Licensed under the Apache License, Version 2.0.
+  Source: https://github.com/CycloneDX/specification (schema/)

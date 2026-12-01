@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.8.0
+
+- **New license: the PolyForm Shield License 1.0.0.** The source stays public and free to use on your own code and systems, commercially included. Using the scanner, or something built from it, to compete with Hard Keel isn't allowed. 0.7.0 and earlier stay under Apache 2.0.
+- **`quantum-scan image` pulls straight from a registry.** Give it an image name, like `nginx:1.27-alpine` or `ghcr.io/acme/api@sha256:…`, and it reads the image over the registry API with no Docker or Podman daemon. It only reads. It uses the login already on the machine: Podman's auth file, then Docker's `config.json` and its credential helpers. Credentials go only to an https registry, or to one on this machine. `--platform` picks one platform of a multi-platform image. Every manifest and layer is checked against its digest.
+- **Encryption built into programs.** Programs and shared libraries the application brought along (in `/usr/local`, `/opt` and its own folders) are read for statically linked OpenSSL, LibreSSL, BoringSSL, AWS-LC, Mbed TLS, wolfSSL, Libgcrypt, libsodium, liboqs and Rust's ring, with versions where the build records one. A program that links to the system's OpenSSL isn't counted as a copy of its own, even though it carries the version text.
+- **Java keystores.** JKS and JCEKS keystores are read for their entries without a password: how many hold private or secret keys, and the type and size of each stored certificate. PKCS #12 files are recognized and counted. The JVM's own trust store is still skipped.
+- **Package signing keys.** The distribution's signing keys (Alpine's, and the OpenPGP keyrings apt and rpm use) are counted by type and size in the summary, including post-quantum ones such as ML-DSA-87+Ed448, rather than listed one by one.
+- **Layers are cached by digest.** A layer read once isn't read again by the same version of the scanner, so a second scan of an image, or of one that shares its base, only reads what changed. The cache lives in the user's cache folder; `--no-cache` skips it, and `QUANTUM_SCAN_CACHE` moves it.
+- **Java key factories and signature names.** `KeyFactory.getInstance("RSA" | "EC" | "Ed25519" | ...)` is reported as a key of that type (`SecretKeyFactory` stays out). A signature or key name handed back or stored for later, like `return "SHA256withECDSA"` or `"Ed25519"`, is reported with the hash it fixes.
+- **Private keys pasted with escaped Windows line breaks.** A key in one string with `\r\n` or `\r` between its lines is found, like one with `\n`.
+- **Fuller CBOM.** Parameters an algorithm's name already fixes are written out: the curve for Ed25519, Ed448, X25519 and X448, the digest size for MD5 and SHA-1, the key size for DES and 3DES, the parameter set for ML-KEM, ML-DSA and SLH-DSA, and the curve for JOSE `ES256`, `ES384`, `ES512` and `ES256K`. Nothing is guessed: RSA, ECDSA and AES without a size in the code stay without one.
+- Accuracy on 14 public repositories: 206 of 217 findings right (94.9%), up from 192 of 203.
+
 ## 0.7.0
 
 - **Nothing is sent from CI pipelines unless you turn it on.** When `CI` or `GITHUB_ACTIONS` is set, the scan makes no outbound call. Set `QUANTUM_SCAN_SHARING=on` to share from a pipeline. Runs on a workstation are unchanged.

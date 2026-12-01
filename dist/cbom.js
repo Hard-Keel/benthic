@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // CycloneDX 1.6 Cryptographic Bill of Materials (CBOM) from crypto findings.
 import { randomUUID } from "node:crypto";
 import { classicalBits, SIGNATURE_OIDS } from "./der.js";
@@ -186,6 +188,28 @@ function materialComponents(findings, algRef, existing) {
     return out;
 }
 /**
+ * Parameters an algorithm's name already fixes, for entries where the code didn't spell out a key size
+ * or curve: Ed25519 is always on edwards25519, SHA-1 always has a 160-bit digest, ML-KEM-768 is its own
+ * parameter set. Nothing is guessed: RSA, ECDSA and AES without a size stay without one.
+ */
+export function impliedParameters(name) {
+    const fixedCurve = { Ed25519: "Ed25519", Ed448: "Ed448", X25519: "X25519", X448: "X448" };
+    if (fixedCurve[name])
+        return { curve: fixedCurve[name] };
+    if (/\bsecp256k1\b/i.test(name))
+        return { curve: "secp256k1" };
+    const digest = { MD5: "128", "SHA-1": "160", DES: "56", "3DES": "168" };
+    if (digest[name])
+        return { parameterSetIdentifier: digest[name] };
+    const pq = name.match(/^(?:ML-KEM|ML-DSA)-(\d+)$/) ?? name.match(/^SLH-DSA-(.+)$/);
+    if (pq)
+        return { parameterSetIdentifier: pq[1] };
+    const sha = name.match(/^(?:HMAC|HKDF|PBKDF2)-SHA-?(?:2-)?(224|256|384|512)$|^SHA-?(?:2-|3-)?(224|256|384|512)$/i);
+    if (sha)
+        return { parameterSetIdentifier: sha[1] ?? sha[2] };
+    return {};
+}
+/**
  * The CBOM: one component per algorithm (and key size). Findings are the ones to fix; inventory is
  * everything else the code uses (AES, SHA-2, HMAC, key derivation, post-quantum), so the list is complete.
  */
@@ -208,6 +232,7 @@ export function buildCbom(findings, opts, inventory = [], libraries = []) {
                     primitive: CDX_PRIMITIVE[first.primitive],
                     ...(first.keySize ? { parameterSetIdentifier: String(first.keySize) } : {}),
                     ...(first.curve ? { curve: first.curve } : {}),
+                    ...(!first.keySize && !first.curve ? impliedParameters(first.algorithm) : {}),
                     ...(FUNCTIONS[first.primitive] ? { cryptoFunctions: FUNCTIONS[first.primitive] } : {}),
                     ...(classical(first) !== undefined ? { classicalSecurityLevel: classical(first) } : {}),
                     // 0 = no security against a quantum attacker (NIST category scale).
@@ -248,7 +273,7 @@ export function buildCbom(findings, opts, inventory = [], libraries = []) {
                 algorithmProperties: {
                     primitive: first.primitive,
                     ...(first.nistQuantumLevel !== undefined ? { nistQuantumSecurityLevel: first.nistQuantumLevel } : {}),
-                    ...(first.keySize ? { parameterSetIdentifier: String(first.keySize) } : {}),
+                    ...(first.keySize ? { parameterSetIdentifier: String(first.keySize) } : impliedParameters(name)),
                     ...(first.mode ? { mode: CDX_MODES.has(first.mode) ? first.mode : "other" } : {}),
                     cryptoFunctions: first.functions,
                     ...(first.family === "AES" && first.keySize ? { classicalSecurityLevel: first.keySize } : {}),

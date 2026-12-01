@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // Infrastructure config checks: Terraform/OpenTofu, CloudFormation, Kubernetes, Dockerfiles,
 // and nginx/Apache/HAProxy configs. Finds weak TLS, non-quantum-safe key settings, encryption
 // turned off, storage or ports open to the internet, and secrets written into config.

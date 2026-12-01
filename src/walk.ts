@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // Reads the files in a folder that the scanner looks at.
 // A folder or file that can't be read (no permission, removed mid-scan) is noted and skipped,
 // so one locked folder can't stop the whole scan.

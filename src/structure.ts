@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // A little code structure, without a parser per language: constants defined in a file, and calls that
 // run over several lines. Both are common in real code and invisible to a line-by-line match:
 //

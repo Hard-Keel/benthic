@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // Pieces both SARIF outputs share, so GitHub code scanning and other tools rate and track findings the same way.
 import { createHash } from "node:crypto";
 /** GitHub reads properties["security-severity"] (0-10) to show Critical, High, Medium or Low. */

@@ -2,7 +2,7 @@
 
 Method version 1. Published by Hard Keel under CC BY 4.0, so anyone may use, cite or adapt it with credit.
 
-The score answers one question about a code repository: how much of its encryption is ready for the move to post-quantum methods, and what is left to do first. It gives a grade from A+ to F and a score from 0 to 100. The code that computes it is `src/score.ts`, open source under Apache 2.0, so anyone can check a grade by running the free command-line scanner.
+The score answers one question about a code repository: how much of its encryption is ready for the move to post-quantum methods, and what is left to do first. It gives a grade from A+ to F and a score from 0 to 100. The code that computes it is `src/score.ts`, source available under the PolyForm Shield License (PolyForm-Shield-1.0.0), so anyone can check a grade by running the free command-line scanner.
 
 ## What it measures
 

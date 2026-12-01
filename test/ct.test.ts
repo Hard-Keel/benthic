@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ctDomain, ctUrl, hostsFromCt, hostsText, lookupCt, type CtFetch } from "../src/map-ct.ts";

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // Regression tests for the bugs found in QA pass 1 (qa/QA-LOG.md). Each test names its log entry.
 
 import { test } from "node:test";

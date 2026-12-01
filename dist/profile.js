@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
+// Copyright 2026 Hard Keel (https://hardkeel.com)
 // Compliance profiles: what a scan found that a named algorithm suite doesn't allow.
 // CNSA 2.0 (NSA's suite for National Security Systems) allows AES-256, SHA-384 and SHA-512,
 // ML-KEM-1024, ML-DSA-87, and LMS and XMSS from NIST SP 800-208 (single-tree only: HSS and XMSS^MT
