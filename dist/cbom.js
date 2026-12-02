@@ -2,6 +2,7 @@
 // Copyright 2026 Hard Keel (https://hardkeel.com)
 // CycloneDX 1.6 Cryptographic Bill of Materials (CBOM) from crypto findings.
 import { randomUUID } from "node:crypto";
+import { pqcReliance } from "./agility.js";
 import { classicalBits, SIGNATURE_OIDS } from "./der.js";
 import { purlOf } from "./deps.js";
 /** What each kind of finding is used for, as CycloneDX names it. */
@@ -313,6 +314,15 @@ export function buildCbom(findings, opts, inventory = [], libraries = []) {
             evidence: { occurrences: ls.map((l) => ({ location: l.file, ...(l.line > 0 ? { line: l.line } : {}) })) },
         });
     }
+    // How much of the post-quantum encryption rests on lattice math alone, with agility advice. Never a grade.
+    const reliance = pqcReliance(opts.pqc ?? [], inventory);
+    const relianceProps = reliance.places
+        ? [
+            { name: "hardkeel:pqcPlaces", value: String(reliance.places) },
+            { name: "hardkeel:pqcLatticeOnly", value: String(reliance.latticeOnly) },
+            ...reliance.notes.map((value) => ({ name: "hardkeel:agility", value })),
+        ]
+        : [];
     // A local folder is named by its last part, so the inventory doesn't carry the path on this computer.
     const name = /^([a-zA-Z]:)?[\\/]/.test(opts.repo) ? opts.repo.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || opts.repo : opts.repo;
     return {
@@ -326,6 +336,7 @@ export function buildCbom(findings, opts, inventory = [], libraries = []) {
             timestamp: opts.timestamp ?? new Date().toISOString(),
             tools: { components: [{ type: "application", publisher: "Hard Keel", supplier: { name: "Hard Keel", url: ["https://hardkeel.com"] }, name: "Hard Keel Quantum Scan", version: opts.toolVersion }] },
             component: { type: "application", "bom-ref": "subject", name, ...(opts.ref ? { version: opts.ref } : {}) },
+            ...(relianceProps.length ? { properties: relianceProps } : {}),
         },
         components,
         // What was checked uses every algorithm listed.

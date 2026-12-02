@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **The smallest lattice parameter sets are worth a look.** ML-KEM-512 and ML-DSA-44, and Kyber512 and Dilithium2 under their standard names, in code, config or a PEM key, are listed under "Worth a look" with ML-KEM-768 or ML-KEM-1024, and ML-DSA-65 or ML-DSA-87, as the sets to move to. They stay post-quantum in the CBOM, with a `hardkeel:caution` note beside them.
+- **How much post-quantum encryption rests on lattices alone.** The text summary, `--format json` (`pqcReliance`) and the CBOM (`hardkeel:pqcPlaces`, `hardkeel:pqcLatticeOnly` and `hardkeel:agility` in the metadata) count the places post-quantum encryption is used and how many rest on lattice math alone. Where key exchange is ML-KEM with no hybrid, or every post-quantum signature is lattice-based, a short note suggests X25519MLKEM768 or SLH-DSA for keys that must last, and keeping the algorithm choice in one place. ML-KEM and ML-DSA stay the recommended standards.
+- Neither changes the grade, adds a finding or fails a build. A baseline from 0.8.0 doesn't count them as new.
+
 ## 0.8.0
 
 - **New license: the PolyForm Shield License 1.0.0.** The source stays public and free to use on your own code and systems, commercially included. Using the scanner, or something built from it, to compete with Hard Keel isn't allowed. 0.7.0 and earlier stay under Apache 2.0.

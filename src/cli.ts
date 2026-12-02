@@ -21,6 +21,8 @@ import { ActivityLog } from "./map-activity.ts";
 import { parseScope, runMap, SCOPE_FILE } from "./map-run.ts";
 import { checkProof, parseTarget, proofRecord, publicLookup } from "./map-web.ts";
 import { inventoryCautions, inventoryCounts, type InventoryItem } from "./inventory.ts";
+import { pqcReliance, relianceLine } from "./agility.ts";
+import type { PqcSignal } from "./pqc.ts";
 import type { Library } from "./deps.ts";
 import { checkProfile, profileText, PROFILES, type ProfileName } from "./profile.ts";
 import { applySeverity, checkPolicy, parsePolicy, POLICY_FILES, policyFailures, policyText, PolicyError, type Policy } from "./policy.ts";
@@ -166,7 +168,7 @@ export function repoPrefix(dir: string): string {
   }
 }
 
-function textReport(findings: Finding[], filesScanned: number, quiet: boolean, score: ReadinessScore, inventory: InventoryItem[] = [], libraries: Library[] = []): string {
+function textReport(findings: Finding[], filesScanned: number, quiet: boolean, score: ReadinessScore, inventory: InventoryItem[] = [], libraries: Library[] = [], pqc: PqcSignal[] = []): string {
   const out = [`Hard Keel Quantum Scan · ${filesScanned} file${filesScanned === 1 ? "" : "s"} scanned`, "", gradeSentence(score), ""];
   if (!findings.length) {
     out.push("Nothing found. No leaked keys, weak or quantum-breakable encryption, or exposed settings.");
@@ -201,6 +203,11 @@ function textReport(findings: Finding[], filesScanned: number, quiet: boolean, s
       for (const c of cautions) out.push(`  ${c.at}  ${c.algorithm}${c.more ? ` (${c.more + 1} places)` : ""}`, `    ${c.caution}`);
     }
   }
+  const reliance = pqcReliance(pqc, inventory);
+  if (reliance.places) {
+    out.push("", `Post-quantum encryption in use (doesn't change the grade): ${relianceLine(reliance)}`);
+    for (const n of reliance.notes) out.push(`  ${n}`);
+  }
   if (libraries.length) {
     const label: Record<Library["risk"], string> = { "quantum-vulnerable": "quantum-breakable", "quantum-safe": "post-quantum", mixed: "has both kinds", check: "worth a look" };
     out.push("", "Encryption libraries in your dependencies (don't change the grade)");
@@ -209,6 +216,11 @@ function textReport(findings: Finding[], filesScanned: number, quiet: boolean, s
   }
   if (!quiet) out.push("", `Check every pull request automatically: ${APP_URL}`);
   return out.join("\n");
+}
+
+/** The lattice reliance block for --format json, only when post-quantum encryption was found. */
+function pqcRelianceField(r: ReturnType<typeof pqcReliance>): { pqcReliance?: ReturnType<typeof pqcReliance> } {
+  return r.places ? { pqcReliance: r } : {};
 }
 
 export function main(argv: string[]): number {
@@ -292,17 +304,17 @@ export function scanCommand(argv: string[], image?: ImageScanInput): { code: num
   const badgePath = str("badge");
   if (badgePath) writeFileSync(badgePath, badgeSvg(score) + "\n");
   const cbomPath = str("cbom");
-  if (cbomPath) writeFileSync(cbomPath, JSON.stringify(buildCbom(findings, { repo, toolVersion: VERSION }, scanned.inventory, scanned.libraries), null, 2) + "\n");
+  if (cbomPath) writeFileSync(cbomPath, JSON.stringify(buildCbom(findings, { repo, toolVersion: VERSION, pqc }, scanned.inventory, scanned.libraries), null, 2) + "\n");
   const reportPath = str("report");
   if (reportPath) writeFileSync(reportPath, migrationReportMarkdown(repo, findings, new Date().toISOString().slice(0, 10), score) + "\n");
 
   const format = str("format") ?? "text";
   let body: string;
-  if (format === "json") body = JSON.stringify({ tool: "hard-keel-quantum-scan", version: VERSION, filesScanned, score, findings, inventory: scanned.inventory, libraries: scanned.libraries ?? [], ...(diff ? { baseline: diff } : {}), ...(profile ? { profile } : {}), ...(policyResult ? { policy: policyResult } : {}), ...(image ? { image: image.summary } : {}) }, null, 2);
+  if (format === "json") body = JSON.stringify({ tool: "hard-keel-quantum-scan", version: VERSION, filesScanned, score, findings, inventory: scanned.inventory, libraries: scanned.libraries ?? [], ...pqcRelianceField(pqcReliance(pqc, scanned.inventory)), ...(diff ? { baseline: diff } : {}), ...(profile ? { profile } : {}), ...(policyResult ? { policy: policyResult } : {}), ...(image ? { image: image.summary } : {}) }, null, 2);
   else if (format === "sarif") body = JSON.stringify(buildSarif(findings, VERSION, { uriPrefix: image ? "" : repoPrefix(dir), policy: policyResult?.violations }), null, 2);
   else if (format === "sonar") body = JSON.stringify(buildSonar(findings, { pathPrefix: image ? "" : repoPrefix(dir), policy: policyResult?.violations }), null, 2);
-  else if (format === "cyclonedx" || format === "cbom") body = JSON.stringify(buildCbom(findings, { repo, toolVersion: VERSION }, scanned.inventory, scanned.libraries), null, 2);
-  else if (format === "text") body = (image ? `${imageText(image.summary)}\n\n` : "") + textReport(findings, filesScanned, opts.quiet === true, score, scanned.inventory, scanned.libraries) + (profile ? `\n\n${profileText(profile)}` : "") + (policyResult ? `\n\n${policyText(policyResult)}` : "") + (diff ? `\n\n${baselineText(diff)}` : "");
+  else if (format === "cyclonedx" || format === "cbom") body = JSON.stringify(buildCbom(findings, { repo, toolVersion: VERSION, pqc }, scanned.inventory, scanned.libraries), null, 2);
+  else if (format === "text") body = (image ? `${imageText(image.summary)}\n\n` : "") + textReport(findings, filesScanned, opts.quiet === true, score, scanned.inventory, scanned.libraries, pqc) + (profile ? `\n\n${profileText(profile)}` : "") + (policyResult ? `\n\n${policyText(policyResult)}` : "") + (diff ? `\n\n${baselineText(diff)}` : "");
   else {
     console.error(`Unknown --format "${format}". Use text, json, sarif, cyclonedx or sonar.`);
     return { code: 2 };

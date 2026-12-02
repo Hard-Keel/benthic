@@ -8,6 +8,7 @@
 
 import { ALGORITHMS } from "./rules.ts";
 import type { InventoryItem } from "./inventory.ts";
+import { latticeLevelCaution } from "./agility.ts";
 import type { Finding, KeyMaterial, Severity } from "./types.ts";
 
 type Line = { no: number; text: string };
@@ -211,11 +212,11 @@ function keyInfo(b: Uint8Array, spki: Tlv): KeyInfo | null {
   }
   if (PQ_SIG[keyOid]) {
     const [name, level] = PQ_SIG[keyOid];
-    return { algorithm: null, keyOid, pqc: { algorithm: name, family: name.startsWith("ML") ? "ML-DSA" : "SLH-DSA", primitive: "signature", functions: ["sign", "verify"], nistQuantumLevel: level, note: "Public key read from a PEM block." } };
+    return { algorithm: null, keyOid, pqc: { algorithm: name, family: name.startsWith("ML") ? "ML-DSA" : "SLH-DSA", primitive: "signature", functions: ["sign", "verify"], nistQuantumLevel: level, note: "Public key read from a PEM block.", ...latticeLevelCaution(name) } };
   }
   if (PQ_KEM[keyOid]) {
     const [name, level] = PQ_KEM[keyOid];
-    return { algorithm: null, keyOid, pqc: { algorithm: name, family: "ML-KEM", primitive: "kem", functions: ["encapsulate", "decapsulate"], nistQuantumLevel: level, note: "Public key read from a PEM block." } };
+    return { algorithm: null, keyOid, pqc: { algorithm: name, family: "ML-KEM", primitive: "kem", functions: ["encapsulate", "decapsulate"], nistQuantumLevel: level, note: "Public key read from a PEM block.", ...latticeLevelCaution(name) } };
   }
   if (STATEFUL[keyOid]) {
     const name = STATEFUL[keyOid];

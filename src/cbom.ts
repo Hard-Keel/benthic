@@ -4,6 +4,8 @@
 
 import { randomUUID } from "node:crypto";
 import type { InventoryItem } from "./inventory.ts";
+import { pqcReliance } from "./agility.ts";
+import type { PqcSignal } from "./pqc.ts";
 import { classicalBits, SIGNATURE_OIDS } from "./der.ts";
 import { purlOf, type Library } from "./deps.ts";
 import type { Finding, KeyMaterial, Primitive } from "./types.ts";
@@ -194,6 +196,8 @@ export interface CbomOptions {
   ref?: string; // commit sha
   toolVersion: string;
   timestamp?: string;
+  /** Post-quantum encryption found in code, for the lattice reliance note. The inventory is used either way. */
+  pqc?: PqcSignal[];
 }
 
 /**
@@ -321,6 +325,16 @@ export function buildCbom(findings: Finding[], opts: CbomOptions, inventory: Inv
     } as unknown as (typeof components)[number]);
   }
 
+  // How much of the post-quantum encryption rests on lattice math alone, with agility advice. Never a grade.
+  const reliance = pqcReliance(opts.pqc ?? [], inventory);
+  const relianceProps = reliance.places
+    ? [
+        { name: "hardkeel:pqcPlaces", value: String(reliance.places) },
+        { name: "hardkeel:pqcLatticeOnly", value: String(reliance.latticeOnly) },
+        ...reliance.notes.map((value) => ({ name: "hardkeel:agility", value })),
+      ]
+    : [];
+
   // A local folder is named by its last part, so the inventory doesn't carry the path on this computer.
   const name = /^([a-zA-Z]:)?[\\/]/.test(opts.repo) ? opts.repo.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || opts.repo : opts.repo;
   return {
@@ -334,6 +348,7 @@ export function buildCbom(findings: Finding[], opts: CbomOptions, inventory: Inv
       timestamp: opts.timestamp ?? new Date().toISOString(),
       tools: { components: [{ type: "application", publisher: "Hard Keel", supplier: { name: "Hard Keel", url: ["https://hardkeel.com"] }, name: "Hard Keel Quantum Scan", version: opts.toolVersion }] },
       component: { type: "application", "bom-ref": "subject", name, ...(opts.ref ? { version: opts.ref } : {}) },
+      ...(relianceProps.length ? { properties: relianceProps } : {}),
     },
     components,
     // What was checked uses every algorithm listed.

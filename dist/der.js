@@ -6,6 +6,7 @@
 // blocks written as one string with "\n" escapes. Private keys are left to the secret checks.
 // Plain JavaScript only (atob, Uint8Array): this also runs in the Cloudflare Worker.
 import { ALGORITHMS } from "./rules.js";
+import { latticeLevelCaution } from "./agility.js";
 function tlv(b, off) {
     if (off + 2 > b.length)
         return null;
@@ -204,11 +205,11 @@ function keyInfo(b, spki) {
     }
     if (PQ_SIG[keyOid]) {
         const [name, level] = PQ_SIG[keyOid];
-        return { algorithm: null, keyOid, pqc: { algorithm: name, family: name.startsWith("ML") ? "ML-DSA" : "SLH-DSA", primitive: "signature", functions: ["sign", "verify"], nistQuantumLevel: level, note: "Public key read from a PEM block." } };
+        return { algorithm: null, keyOid, pqc: { algorithm: name, family: name.startsWith("ML") ? "ML-DSA" : "SLH-DSA", primitive: "signature", functions: ["sign", "verify"], nistQuantumLevel: level, note: "Public key read from a PEM block.", ...latticeLevelCaution(name) } };
     }
     if (PQ_KEM[keyOid]) {
         const [name, level] = PQ_KEM[keyOid];
-        return { algorithm: null, keyOid, pqc: { algorithm: name, family: "ML-KEM", primitive: "kem", functions: ["encapsulate", "decapsulate"], nistQuantumLevel: level, note: "Public key read from a PEM block." } };
+        return { algorithm: null, keyOid, pqc: { algorithm: name, family: "ML-KEM", primitive: "kem", functions: ["encapsulate", "decapsulate"], nistQuantumLevel: level, note: "Public key read from a PEM block.", ...latticeLevelCaution(name) } };
     }
     if (STATEFUL[keyOid]) {
         const name = STATEFUL[keyOid];

@@ -7,6 +7,7 @@
 import { langFor } from "./rules.js";
 import { COMMENT_LINE, stripTrailingComment } from "./comments.js";
 import { inDetectionTable, inProse, isTranslationFile } from "./prose.js";
+import { latticeLevelCaution } from "./agility.js";
 const CIPHER_FNS = ["encrypt", "decrypt"];
 /** AES with a known key size and mode. */
 function aes(bits, mode) {
@@ -188,11 +189,11 @@ export const INVENTORY_RULES = [
     { id: "java-aes-keygen", langs: ["java"], pattern: /KeyGenerator\.getInstance\s*\(\s*"AES"/, item: () => aes(undefined, undefined) },
     { id: "java-aes-keysize", langs: ["java"], pattern: /\b\w*(?:keyGen|KeyGen|generator|Generator)\w*\.init\s*\(\s*(128|192|256)\s*\)/, item: (m) => aes(Number(m[1]), undefined) },
     // ---------- Post-quantum (any of the languages above, and config) ----------
-    { id: "pqc-mlkem", langs: ["python", "js", "go", "java", "config"], pattern: /\b(?:ML[-_]?KEM|MLKEM)[-_]?(512|768|1024)\b|\bKyber(512|768|1024)\b/i, item: (m, line) => (/(?:X25519|SecP256r1|SecP384r1)[-_]?MLKEM/i.test(line) ? null : { algorithm: `ML-KEM-${m[1] ?? m[2]}`, family: "ML-KEM", primitive: "kem", functions: ["keygen", "encapsulate", "decapsulate"], nistQuantumLevel: { 512: 1, 768: 3, 1024: 5 }[Number(m[1] ?? m[2])] }) },
+    { id: "pqc-mlkem", langs: ["python", "js", "go", "java", "config"], pattern: /\b(?:ML[-_]?KEM|MLKEM)[-_]?(512|768|1024)\b|\bKyber(512|768|1024)\b/i, item: (m, line) => (/(?:X25519|SecP256r1|SecP384r1)[-_]?MLKEM/i.test(line) ? null : { algorithm: `ML-KEM-${m[1] ?? m[2]}`, family: "ML-KEM", primitive: "kem", functions: ["keygen", "encapsulate", "decapsulate"], nistQuantumLevel: { 512: 1, 768: 3, 1024: 5 }[Number(m[1] ?? m[2])], ...latticeLevelCaution(`ML-KEM-${m[1] ?? m[2]}`) }) },
     { id: "pqc-hybrid", langs: ["python", "js", "go", "java", "config"], pattern: /\b(X25519|SecP256r1|SecP384r1)[-_]?MLKEM[-_]?(768|1024)\b/i, item: (m) => ({ algorithm: `${m[1]}MLKEM${m[2]}`, family: "ML-KEM", primitive: "kem", functions: ["keygen", "encapsulate", "decapsulate"], nistQuantumLevel: m[2] === "1024" ? 5 : 3, note: "Hybrid: classical and ML-KEM together." }) },
     { id: "pqc-mldsa", langs: ["python", "js", "go", "java", "config"], pattern: /\b(?:ML[-_]?DSA|MLDSA)[-_]?(44|65|87)\b|\bDilithium([235])\b/i, item: (m) => {
             const p = m[1] ?? { "2": "44", "3": "65", "5": "87" }[m[2]];
-            return { algorithm: `ML-DSA-${p}`, family: "ML-DSA", primitive: "signature", functions: ["sign", "verify"], nistQuantumLevel: { "44": 2, "65": 3, "87": 5 }[p] };
+            return { algorithm: `ML-DSA-${p}`, family: "ML-DSA", primitive: "signature", functions: ["sign", "verify"], nistQuantumLevel: { "44": 2, "65": 3, "87": 5 }[p], ...latticeLevelCaution(`ML-DSA-${p}`) };
         } },
     { id: "pqc-slhdsa", langs: ["python", "js", "go", "java", "config"], pattern: /\bSLH[-_]?DSA(?:[-_](SHA2|SHAKE)[-_](128|192|256)[sf])?\b|\bSPHINCS\+/i, item: (m) => ({ algorithm: m[2] ? `SLH-DSA-${m[1].toUpperCase()}-${m[2]}` : "SLH-DSA", family: "SLH-DSA", primitive: "signature", functions: ["sign", "verify"], ...(m[2] ? { nistQuantumLevel: { 128: 1, 192: 3, 256: 5 }[Number(m[2])] } : {}) }) },
     { id: "eth-address", langs: ["python", "js", "go", "java", "config"], native: true, pattern: /(?<![0-9A-Za-z])0x([0-9a-fA-F]{40})(?![0-9A-Za-z])/, item: (m, line) => ethAddress(m[1], line) },
