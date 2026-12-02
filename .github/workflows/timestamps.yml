@@ -1,0 +1,62 @@
+# Records when each version of this code existed. On every push to main and every version tag,
+# the SHA-256 of the source tree is stamped with OpenTimestamps, a free public timestamp anchored
+# in the Bitcoin blockchain, and the proof is kept on the timestamps branch. Later runs complete
+# earlier proofs once their Bitcoin block confirms. Check one with
+# `ots verify <name>.txt.ots -f <name>.txt` (pip install opentimestamps-client).
+# Nothing here costs money or holds a long-lived secret. Pull requests stamp without keeping it.
+name: timestamps
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: timestamps-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: false
+jobs:
+  stamp:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # push the proof to the timestamps branch
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the OpenTimestamps client
+        run: python3 -m venv /tmp/ots && /tmp/ots/bin/pip install --quiet opentimestamps-client==0.7.2
+      - name: Hash the source tree
+        run: |
+          mkdir -p /tmp/stamp
+          name="$(date -u +%Y-%m-%dT%H%M%SZ)-$(git rev-parse --short=12 HEAD)"
+          {
+            echo "repository: $GITHUB_REPOSITORY"
+            echo "ref: $GITHUB_REF"
+            echo "commit: $(git rev-parse HEAD)"
+            echo "tree: $(git rev-parse 'HEAD^{tree}')"
+            echo "archive-sha256: $(git archive --format=tar HEAD | sha256sum | cut -d' ' -f1)"
+          } > "/tmp/stamp/$name.txt"
+          cat "/tmp/stamp/$name.txt"
+          echo "NAME=$name" >> "$GITHUB_ENV"
+      - name: Stamp it
+        run: /tmp/ots/bin/ots stamp "/tmp/stamp/$NAME.txt"
+      - name: Keep the proof on the timestamps branch
+        if: github.event_name != 'pull_request'
+        run: |
+          git config --global user.name "Hard Keel"
+          git config --global user.email "358114919+opshardkeel@users.noreply.github.com"
+          if git fetch --quiet --depth 1 origin timestamps 2>/dev/null; then
+            git worktree add --quiet /tmp/ts FETCH_HEAD
+            git -C /tmp/ts checkout --quiet -B timestamps
+          else
+            git worktree add --quiet --detach /tmp/ts
+            git -C /tmp/ts checkout --quiet --orphan timestamps
+            git -C /tmp/ts rm -rfq .
+          fi
+          cp /tmp/stamp/* /tmp/ts/
+          cd /tmp/ts
+          for f in *.ots; do /tmp/ots/bin/ots upgrade "$f" >/dev/null 2>&1 || true; done
+          rm -f -- *.bak
+          git add -A
+          git commit --quiet -m "Timestamp $NAME"
+          git push --quiet origin timestamps

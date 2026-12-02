@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { checkRule, loadRules, render } from "../scripts/build-rules.mjs";
+import { curveIn } from "../src/rules.ts";
 import { scanFile } from "../src/scan.ts";
 
 const { rules, problems } = loadRules();
@@ -44,4 +45,13 @@ test("community rules: short RSA keys in new languages are weak now", () => {
   const [f] = scanFile("src/Keys.cs", "var p = new RSACryptoServiceProvider(1024);");
   assert.equal(f.risk, "weak-now");
   assert.equal(f.keySize, 1024);
+});
+
+test("curves: every spelling of a NIST curve gives its standard name", () => {
+  assert.equal(curveIn('ec.generate("prime256v1")'), "P-256");
+  assert.equal(curveIn("elliptic.P384()"), "P-384");
+  assert.equal(curveIn('namedCurve: "secp384r2"'), "P-384");
+  assert.equal(curveIn('curve = "nistp521"'), "P-521");
+  assert.equal(curveIn('curve: "secp256k1"'), "secp256k1");
+  assert.equal(curveIn('curve: "prime256v3"'), undefined);
 });

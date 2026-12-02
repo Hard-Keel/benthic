@@ -56,6 +56,17 @@ To be sure your workflows run exactly the signed code, pin the Action to the com
 
 The attestations are standard Sigstore bundles, listed on the repository's Attestations page and downloadable with `gh attestation download`. Any Sigstore client can check them. The certificate must be issued by `https://token.actions.githubusercontent.com` to the workflow `Hard-Keel/quantum-scan-cli/.github/workflows/release.yml` running on a `refs/tags/v…` ref.
 
+## When a release was made
+
+Each release page carries `SHA256SUMS.ots`, an [OpenTimestamps](https://opentimestamps.org/) proof that `SHA256SUMS`, and so every file it lists, existed on the day it was released. The proof is anchored in the Bitcoin blockchain, so it doesn't depend on GitHub or on Hard Keel. To check it:
+
+```
+pip install opentimestamps-client
+ots verify SHA256SUMS.ots -f SHA256SUMS
+```
+
+The source itself is stamped the same way on every change to `main`, with the proofs kept on the repository's `timestamps` branch.
+
 ## If a check fails
 
 Don't use the file. Email security@hardkeel.com with the file name, where you got it, and the command's output.

@@ -55,6 +55,12 @@ test("secrets: a constant named for its own value is not a secret", () => {
   assert.equal(findSecrets('const API_TOKEN = "x9fK2mQ7pL4vR8tZ1wB6nD3s";')[0]?.rule.id, "generic-assignment");
 });
 
+test("secrets: documentation tokens built from a run of letters or digits are skipped", () => {
+  assert.deepEqual(findSecrets('const SLACK = "xoxb-4821zyxwvutsrq93";'), []);
+  assert.deepEqual(findSecrets('const SLACK = "xoxb-4821abcdefghij93";'), []);
+  assert.equal(findSecrets('const SLACK = "xoxb-4821zyxwvutsqr93";')[0]?.rule.id, "slack-token");
+});
+
 test("secrets: word-only names and commented examples are not secrets", () => {
   assert.deepEqual(findSecrets("const TOKEN_EXCHANGE_GRANT = 'urn:ietf:params:oauth:grant-type:token-exchange';"), []);
   assert.deepEqual(findSecrets('  UpdateClientTokenVaultAccess: "update:client_token_vault_privileged_access",'), []);

@@ -39,7 +39,7 @@ export const SECRET_RULES: SecretRule[] = [
 const PLACEHOLDER = /(example|sample|dummy|changeme|change_me|placeholder|your[_-]|^your|xxxx|\*\*\*\*|<[^>]+>|\$\{|\{\{|process\.env|os\.environ|getenv|redacted|test)/i;
 
 // Documentation tokens like "xoxb-1234567890-abcdefghij".
-const FAKE_SEQUENCE = /1234567890|0123456789|abcdefghij/;
+const FAKE_SEQUENCE = /1234567890|0123456789|abcdefghij|zyxwvutsrq/;
 
 // Names that hold something about a secret, not the secret itself (SECRET_KEY_PREFIX, password_template).
 const NOT_A_SECRET_NAME = /(template|prefix|suffix|header|_name|name_|field|path|url|label|message|_msg|_type|type_|format|pattern|regex|tokeniz|hashed|token_?(?:roles_?)?key|_uid|invalid|not_?found|expir|permission|^\W*has_|repo|class|checksum|params?\b|req_?(?:query|body))/i;

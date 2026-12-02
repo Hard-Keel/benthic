@@ -77,7 +77,7 @@ function hashOrCipher(word) {
 }
 /** The named curve a line mentions, in its standard name: ec.SECP256R1(), "prime256v1", elliptic.P384(). */
 export function curveIn(line) {
-    const m = line.match(/(?<![A-Za-z0-9])(?:secp256k1|SECP256K1|(?:secp|SECP|prime|nistp|P|p|Curve|curve)[-_]?(192|224|256|384|521)(?:r1|R1|v1)?|brainpool[Pp](256|384|512)r1)(?![A-Za-z0-9])/);
+    const m = line.match(/(?<![A-Za-z0-9])(?:secp256k1|SECP256K1|(?:secp|SECP|prime|nistp|P|p|Curve|curve)[-_]?(192|224|256|384|521)(?:r1|R1|v1|r2)?|brainpool[Pp](256|384|512)r1)(?![A-Za-z0-9])/);
     if (!m)
         return undefined;
     if (/^secp256k1$/i.test(m[0]))
