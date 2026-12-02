@@ -1,0 +1,5 @@
+repository: Hard-Keel/quantum-scan-cli
+ref: refs/heads/main
+commit: ddb654b40dcaa03a78966962cdbd92d6fadfae46
+tree: 1c6434fee923d44e8c2f6e701381cfc6d67d9b25
+archive-sha256: 8eba4f68c2f9fb370760bcacc5e9229a3f2692c2f0dfb4859119261217bb2b90
