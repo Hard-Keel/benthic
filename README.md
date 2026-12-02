@@ -42,10 +42,12 @@ Plan for later
 | `--badge <file>` | Write a quantum readiness badge (SVG) to put on your README |
 | `--format text\|json\|sarif\|cyclonedx\|sonar` | What to print. SARIF works with GitHub code scanning; `cyclonedx` prints the encryption inventory (CBOM); `sonar` writes SonarQube external issues |
 | `--output <file>` | Write that output to a file |
-| `--fail-on <list>` | Exit with 1 on `secret`, `weak-now`, `exposed`, `quantum-vulnerable`, `increase`, `policy`, or `none`. Default `secret,weak-now,exposed` |
+| `--fail-on <list>` | Exit with 1 on `secret`, `weak-now`, `exposed`, `quantum-vulnerable`, `increase`, `policy`, `profile`, or `none`. Default `secret,weak-now,exposed`. A name it doesn't know stops the scan with exit 2, as does any option it doesn't know |
 | `--policy <file>` | Check results against your own policy file. Without it, `.quantum-scan.yml` at the top of the scanned folder is used if there is one |
 | `--profile cnsa2` | Also list what NSA's CNSA 2.0 suite doesn't allow, like AES-128, SHA-256, ML-KEM-768 or SLH-DSA. With `--fail-on profile`, exit with 1 if there is any. Doesn't change the grade |
 | `--baseline <file>` | Compare with an earlier run (a CBOM from `--cbom`, or `--format json` output) and show what went up or down. With `--fail-on increase`, exit with 1 if anything quantum-breakable went up |
+| `--ignore-file <file>` | Use this ignore file instead of the one in the scanned folder |
+| `--no-repo-config` | Don't read `.quantum-scan-ignore` or `.quantum-scan.yml` from the scanned folder. Use it for changes from people you don't know, so a change can't hide its own findings |
 | `--quiet` | Leave out the closing line about installing on GitHub |
 | `--offline` | Send nothing to Hard Keel |
 
@@ -71,7 +73,7 @@ Put the grade on your README with `--badge quantum-readiness.svg`, or install Ha
 - **Wallet addresses:** Ethereum account addresses in code and settings are listed to check, since an account someone holds a key for is controlled by secp256k1.
 - **Hash-based signature parameters:** LMS and XMSS parameter sets that SP 800-208 doesn't approve, or that use SHA-256 where a SHAKE256 set gives more margin, are listed as worth a look. They never change the grade.
 - **Lattice parameter sets and agility:** ML-KEM-512 and ML-DSA-44 (Kyber512 and Dilithium2), the smallest sets, are listed as worth a look with the larger set to move to. The summary and the CBOM also say how much of the post-quantum encryption found rests on lattice math alone, and suggest a hybrid key exchange or a hash-based signature where none is in use. ML-KEM and ML-DSA stay the recommended standards. None of this changes the grade or fails a build.
-- **Leaked keys and passwords:** private keys, cloud and API tokens, passwords in connection strings, Terraform, CloudFormation, Dockerfiles and Kubernetes Secrets. They are masked in all output.
+- **Leaked keys and passwords:** private keys, cloud and API tokens, passwords in connection strings, Terraform, CloudFormation, Dockerfiles and Kubernetes Secrets. They are masked in all output: only a public prefix like `AKIA` or `ghp_` is shown, never any part of the key itself, and a key is removed from every line printed, including lines reported for something else.
 
 A comment after code on the same line is left out, so `# was RS256` doesn't count as RSA and `# TODO: ML-KEM` doesn't count as post-quantum work.
 
@@ -268,7 +270,9 @@ tools/migrate.py
 src/hash.py:py-weak-hash
 ```
 
-A leaked key or password can only be left out by naming its file, never by check alone.
+A leaked key or password can only be left out by naming its file, never by check or folder alone.
+
+The ignore file arrives with the code, so the scan says how many findings it hid, and how many of those were leaked keys, in the text output, `--format json` (`suppressed`), SARIF (`runs[0].properties.suppressed`) and the migration report. Review changes to `.quantum-scan-ignore` the way you review code. To scan changes from people you don't know, add `--no-repo-config`, and keep your own ignore file outside the code with `--ignore-file`.
 
 For `quantum-scan map`, the same file in the folder you run it from can accept a known leftover on a website or this machine, for example a setting your host won't let you change:
 
@@ -380,7 +384,7 @@ SARIF and CycloneDX output are checked against the official SARIF 2.1.0 and Cycl
     sarif_file: quantum-scan.sarif
 ```
 
-The migration report goes to the job summary. Code scanning results need a public repository or GitHub Advanced Security, and the job needs `security-events: write`. A complete workflow, with a weekly scan and the encryption inventory saved as an artifact, is in [docs/examples/code-scanning.yml](docs/examples/code-scanning.yml). Nothing is sent from a pipeline unless you set `QUANTUM_SCAN_SHARING: on` in the job's `env`.
+The migration report goes to the job summary. The scan runs once and the step fails with the scanner's own exit code. For pull requests from forks, set `repo-config: false` so the ignore file and policy in the change aren't used, and `ignore-file:` to point at a trusted one. Code scanning results need a public repository or GitHub Advanced Security, and the job needs `security-events: write`. A complete workflow, with a weekly scan and the encryption inventory saved as an artifact, is in [docs/examples/code-scanning.yml](docs/examples/code-scanning.yml). Nothing is sent from a pipeline unless you set `QUANTUM_SCAN_SHARING: on` in the job's `env`.
 
 ## Contributing rules
 

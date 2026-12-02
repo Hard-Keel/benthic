@@ -35,7 +35,8 @@ export function toUri(path, prefix = "") {
     const clean = (s) => s.replace(/\\/g, "/").replace(/^(\.\/)+/, "").replace(/\/+$/, "");
     const pre = clean(prefix);
     const p = clean(path);
-    return encodeURI(pre && pre !== "." ? `${pre}/${p}` : p);
+    // encodeURI leaves # and ?, which would cut a name like notes#1.py short.
+    return encodeURI(pre && pre !== "." ? `${pre}/${p}` : p).replace(/[#?]/g, (c) => encodeURIComponent(c));
 }
 export function buildSarif(findings, toolVersion, opts = {}) {
     const worst = new Map();
@@ -83,6 +84,7 @@ export function buildSarif(findings, toolVersion, opts = {}) {
                         rules: [...rules.values()],
                     },
                 },
+                ...(opts.suppressed ? { properties: { suppressed: opts.suppressed } } : {}),
                 results: findings.map((f, i) => ({
                     ruleId: ruleId(f),
                     ruleIndex: ruleIndex.get(ruleId(f)),

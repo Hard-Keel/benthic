@@ -5,7 +5,7 @@
 // turned off, storage or ports open to the internet, and secrets written into config.
 import { ALGORITHMS, langFor } from "./rules.js";
 import { stripTrailingComment } from "./comments.js";
-import { mask } from "./secrets.js";
+import { mask, redactSecrets } from "./secrets.js";
 /**
  * Whether a pull request should read the whole file, not just the diff, for infrastructure checks.
  * Settings like a security group's direction or ports sit a few lines away from the line that changed.
@@ -43,9 +43,13 @@ export function infraType(path, lines) {
 // ---------- shared helpers ----------
 const SENSITIVE_PORTS = [21, 22, 23, 445, 1433, 1521, 2375, 2376, 2379, 3306, 3389, 5432, 5601, 5900, 5984, 6379, 7001, 8020, 9042, 9092, 9200, 9300, 11211, 27017];
 const PORT_NAMES = { 22: "SSH", 3389: "remote desktop", 3306: "MySQL", 5432: "PostgreSQL", 1433: "SQL Server", 1521: "Oracle", 6379: "Redis", 27017: "MongoDB", 9200: "Elasticsearch", 2375: "Docker", 2376: "Docker", 2379: "etcd", 23: "Telnet", 21: "FTP", 445: "SMB", 5900: "VNC", 11211: "Memcached", 5601: "Kibana" };
-const PLACEHOLDER = /(example|sample|dummy|changeme|change_me|placeholder|your[_-]|xxxx|\*\*\*\*|<[^>]+>|\$\{|\{\{|redacted|test|password|secret|var\.|local\.|module\.|data\.|todo|replace)/i;
+// A placeholder anywhere in the value.
+const PLACEHOLDER_PART = /(example|sample|dummy|changeme|change_me|placeholder|your[_-]|xxxx|\*\*\*\*|<[^>]+>|\$\{|\{\{|redacted|^var\.|^local\.|^module\.|^data\.)/i;
+// A value made only of words like these is a stand-in, but a real password may contain them: Winter2024Secret!.
+const PLACEHOLDER_WHOLE = /^(?:[\s_.-]*(?:test(?:ing)?|password|passwd|pass|secret|todo|tbd|fixme|replace|change|me|my|the|here|value|key|token|default|dev|local|\d{1,4}))+[\s_.-]*$/i;
+const PLACEHOLDER = { test: (v) => PLACEHOLDER_PART.test(v) || PLACEHOLDER_WHOLE.test(v) };
 function trim(t) {
-    const s = t.trim();
+    const s = redactSecrets(t).trim();
     return s.length > 160 ? `${s.slice(0, 157)}...` : s;
 }
 /** Ports covered by a range, by name. Null when nothing sensitive is in range. */
@@ -474,7 +478,7 @@ const VERIFY_OFF = {
     java: /\bNoopHostnameVerifier\b|\bTrustAllStrategy\b|\bALLOW_ALL_HOSTNAME_VERIFIER\b|\bsetHostnameVerifier\s*\(\s*\(\s*\w+\s*,\s*\w+\s*\)\s*->\s*true/,
 };
 // Keys in a Kubernetes Secret that name a setting, not a credential.
-const NOT_SECRET_KEY = /^(type|provider|host|hostname|port|database|db|dbname|db[-_]name|name|user|username|user[-_]name|namespace|region|scheme|sslmode|ssl[-_]mode|driver|path|endpoint|bucket|email|url|uri|domain|server|service|cluster|project|account|realm|issuer|audience|client[-_]?id|tenant[-_]?id|app[-_]?id)$/i;
+const NOT_SECRET_KEY = /^(tls\.crt|ca\.crt|ca[-_]?bundle|[A-Za-z0-9_-]+\.(?:crt|pem\.pub|pub)|type|provider|host|hostname|port|database|db|dbname|db[-_]name|name|user|username|user[-_]name|namespace|region|scheme|sslmode|ssl[-_]mode|driver|path|endpoint|bucket|email|url|uri|domain|server|service|cluster|project|account|realm|issuer|audience|client[-_]?id|tenant[-_]?id|app[-_]?id)$/i;
 function decode(v) {
     try {
         return /^[A-Za-z0-9+/=]+$/.test(v) && v.length % 4 === 0 ? atob(v) : v;

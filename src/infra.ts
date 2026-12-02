@@ -6,7 +6,7 @@
 
 import { ALGORITHMS, langFor } from "./rules.ts";
 import { stripTrailingComment } from "./comments.ts";
-import { mask } from "./secrets.ts";
+import { mask, redactSecrets } from "./secrets.ts";
 import type { Finding, Risk, Severity } from "./types.ts";
 
 type Line = { no: number; text: string };
@@ -45,10 +45,14 @@ export function infraType(path: string, lines: Line[]): FileType {
 const SENSITIVE_PORTS = [21, 22, 23, 445, 1433, 1521, 2375, 2376, 2379, 3306, 3389, 5432, 5601, 5900, 5984, 6379, 7001, 8020, 9042, 9092, 9200, 9300, 11211, 27017];
 const PORT_NAMES: Record<number, string> = { 22: "SSH", 3389: "remote desktop", 3306: "MySQL", 5432: "PostgreSQL", 1433: "SQL Server", 1521: "Oracle", 6379: "Redis", 27017: "MongoDB", 9200: "Elasticsearch", 2375: "Docker", 2376: "Docker", 2379: "etcd", 23: "Telnet", 21: "FTP", 445: "SMB", 5900: "VNC", 11211: "Memcached", 5601: "Kibana" };
 
-const PLACEHOLDER = /(example|sample|dummy|changeme|change_me|placeholder|your[_-]|xxxx|\*\*\*\*|<[^>]+>|\$\{|\{\{|redacted|test|password|secret|var\.|local\.|module\.|data\.|todo|replace)/i;
+// A placeholder anywhere in the value.
+const PLACEHOLDER_PART = /(example|sample|dummy|changeme|change_me|placeholder|your[_-]|xxxx|\*\*\*\*|<[^>]+>|\$\{|\{\{|redacted|^var\.|^local\.|^module\.|^data\.)/i;
+// A value made only of words like these is a stand-in, but a real password may contain them: Winter2024Secret!.
+const PLACEHOLDER_WHOLE = /^(?:[\s_.-]*(?:test(?:ing)?|password|passwd|pass|secret|todo|tbd|fixme|replace|change|me|my|the|here|value|key|token|default|dev|local|\d{1,4}))+[\s_.-]*$/i;
+const PLACEHOLDER = { test: (v: string) => PLACEHOLDER_PART.test(v) || PLACEHOLDER_WHOLE.test(v) };
 
 function trim(t: string): string {
-  const s = t.trim();
+  const s = redactSecrets(t).trim();
   return s.length > 160 ? `${s.slice(0, 157)}...` : s;
 }
 
@@ -473,7 +477,7 @@ const VERIFY_OFF: Partial<Record<string, RegExp>> = {
 };
 
 // Keys in a Kubernetes Secret that name a setting, not a credential.
-const NOT_SECRET_KEY = /^(type|provider|host|hostname|port|database|db|dbname|db[-_]name|name|user|username|user[-_]name|namespace|region|scheme|sslmode|ssl[-_]mode|driver|path|endpoint|bucket|email|url|uri|domain|server|service|cluster|project|account|realm|issuer|audience|client[-_]?id|tenant[-_]?id|app[-_]?id)$/i;
+const NOT_SECRET_KEY = /^(tls\.crt|ca\.crt|ca[-_]?bundle|[A-Za-z0-9_-]+\.(?:crt|pem\.pub|pub)|type|provider|host|hostname|port|database|db|dbname|db[-_]name|name|user|username|user[-_]name|namespace|region|scheme|sslmode|ssl[-_]mode|driver|path|endpoint|bucket|email|url|uri|domain|server|service|cluster|project|account|realm|issuer|audience|client[-_]?id|tenant[-_]?id|app[-_]?id)$/i;
 
 function decode(v: string): string {
   try {

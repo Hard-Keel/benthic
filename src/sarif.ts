@@ -41,7 +41,8 @@ export function toUri(path: string, prefix = ""): string {
   const clean = (s: string) => s.replace(/\\/g, "/").replace(/^(\.\/)+/, "").replace(/\/+$/, "");
   const pre = clean(prefix);
   const p = clean(path);
-  return encodeURI(pre && pre !== "." ? `${pre}/${p}` : p);
+  // encodeURI leaves # and ?, which would cut a name like notes#1.py short.
+  return encodeURI(pre && pre !== "." ? `${pre}/${p}` : p).replace(/[#?]/g, (c) => encodeURIComponent(c));
 }
 
 export interface SarifOptions {
@@ -49,6 +50,8 @@ export interface SarifOptions {
   uriPrefix?: string;
   /** What your policy rules out. The ones that are only in the inventory (not findings) become results too. */
   policy?: PolicyViolation[];
+  /** What an ignore file hid, so the run records it. */
+  suppressed?: { file: string; count: number; secrets: number; rules: Record<string, number> };
 }
 
 export interface SarifRule {
@@ -106,6 +109,7 @@ export function buildSarif(findings: Finding[], toolVersion: string, opts: Sarif
             rules: [...rules.values()],
           },
         },
+        ...(opts.suppressed ? { properties: { suppressed: opts.suppressed } } : {}),
         results: findings.map((f, i) => ({
           ruleId: ruleId(f),
           ruleIndex: ruleIndex.get(ruleId(f)),

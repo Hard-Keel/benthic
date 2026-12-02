@@ -20,6 +20,12 @@ inputs:
   report:
     description: Where to write the migration report (Markdown)
     default: quantum-scan-report.md
+  repo-config:
+    description: "Read .quantum-scan-ignore and the policy file from the scanned folder. Set to false for pull requests from people you don't know, so a change can't hide its own findings."
+    default: "true"
+  ignore-file:
+    description: A trusted ignore file to use instead, for example one kept outside the scanned code
+    default: ""
 outputs:
   sarif:
     description: Path of the SARIF file
@@ -36,9 +42,13 @@ runs:
         IN_CBOM: ${{ inputs.cbom }}
         IN_REPORT: ${{ inputs.report }}
         REPO: ${{ github.repository }}
+        IN_REPO_CONFIG: ${{ inputs.repo-config }}
+        IN_IGNORE: ${{ inputs.ignore-file }}
       run: |
-        node "$QS" "$IN_PATH" --name "$REPO" --format sarif --output "$IN_SARIF" --fail-on none
+        args=("$IN_PATH" --name "$REPO" --format sarif --output "$IN_SARIF" --cbom "$IN_CBOM" --report "$IN_REPORT" --fail-on "$IN_FAIL")
+        if [ "$IN_REPO_CONFIG" = "false" ]; then args+=(--no-repo-config); fi
+        if [ -n "$IN_IGNORE" ]; then args+=(--ignore-file "$IN_IGNORE"); fi
         status=0
-        node "$QS" "$IN_PATH" --name "$REPO" --cbom "$IN_CBOM" --report "$IN_REPORT" --fail-on "$IN_FAIL" || status=$?
-        cat "$IN_REPORT" >> "$GITHUB_STEP_SUMMARY"
+        node "$QS" "${args[@]}" || status=$?
+        if [ -f "$IN_REPORT" ]; then cat "$IN_REPORT" >> "$GITHUB_STEP_SUMMARY"; fi
         exit $status

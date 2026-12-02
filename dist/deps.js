@@ -313,7 +313,11 @@ function nuget(lines) {
 /** What the library list says about a package, or undefined when it isn't an encryption library. */
 export function knownLibrary(eco, name) {
     const key = norm(eco, name);
-    return KNOWN[eco][key] ?? (eco === "maven" ? KNOWN.maven[key.replace(/-jdk\d+(on)?$/, "-jdk18on")] : undefined);
+    const table = KNOWN[eco];
+    if (Object.hasOwn(table, key))
+        return table[key];
+    const maven = key.replace(/-jdk\d+(on)?$/, "-jdk18on");
+    return eco === "maven" && Object.hasOwn(KNOWN.maven, maven) ? KNOWN.maven[maven] : undefined;
 }
 function ecosystemOf(path) {
     const f = path.split("/").pop().toLowerCase();

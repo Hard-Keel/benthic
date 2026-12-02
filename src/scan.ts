@@ -9,7 +9,7 @@ import { COMMENT_LINE, blankRegexLiterals, stripTrailingComment } from "./commen
 import { fileConstants, statementAt, substitute, unaliasPython, type Constant } from "./structure.ts";
 import { goModules, projectContext, type FileContext, type PreparedFile } from "./project.ts";
 import { scanInfra } from "./infra.ts";
-import { findSecrets, mask } from "./secrets.ts";
+import { entropy, findSecrets, mask, PROVIDER_RULES, redactSecrets } from "./secrets.ts";
 import { findPqc, type PqcSignal } from "./pqc.ts";
 import { findInventory, type InventoryItem } from "./inventory.ts";
 import { communityRulesFor } from "./community.ts";
@@ -20,14 +20,15 @@ const MAX_LINE = 2000;
 const TYPES_FILE = /\.d\.[cm]?ts$/;
 const DOC_FILE = /\.(md|mdx|rst|txt|html?|adoc)$/i;
 // Test code is full of throwaway keys and passwords, including fakes in real token formats, so no secret counts there.
-export const TEST_PATH = /(^|\/)(tests?|suites|__tests__|__snapshots__|testdata|test-data|testing|test[-_]?(?:utils?|helpers?|support|env|suite|fixtures?|resources?|data)|e2e[-_][a-z0-9_-]+|[a-z0-9_-]+[-_]tests?|(?!(?:la|con|at|pro|de)test\/)[a-z0-9]+test|fixtures?|spec|specs|mocks?|e2e|integration(?:[-_]?tests?)?|vectors|test[-_]?vectors|[a-z0-9_]+_vectors)\/|(_test\.go|_test\.py|\.(test|spec)\.[cm]?[jt]sx?)$|(^|\/)test[-_][^/]*$|(^|\/)testing[-_]?utils?\.[a-z]+$|(^|\/)fixtures?\.[cm]?[jt]sx?$/i;
+export const TEST_PATH = /(^|\/)(tests?|suites|__tests__|__snapshots__|testdata|test-data|testing|test[-_]?(?:utils?|helpers?|support|env|suite|fixtures?|resources?|data)|e2e[-_][a-z0-9_-]+|[a-z0-9_-]+[-_]tests?|(?!(?:la|con|at|pro|de)test\/)[a-z0-9]+test|fixtures?|spec|specs|mocks?|e2e|integration[-_]?tests?|vectors|test[-_]?vectors|[a-z0-9_]+_vectors)\/|(_test\.go|_test\.py|\.(test|spec)\.[cm]?[jt]sx?)$|(^|\/)test[-_][^/]*$|(^|\/)testing[-_]?utils?\.[a-z]+$|(^|\/)fixtures?\.[cm]?[jt]sx?$|^integration\//i;
 // Example and tutorial code, which is documentation in code form.
 // Translation files: "password" and "token" there are labels shown to people.
 export { LOCALE_PATH } from "./prose.ts";
 // Example settings files (.env.example), API specs and docs-site configs (public search keys).
 export const EXAMPLE_FILE = /\.(example|sample|template|tmpl|dist)$|(^|\/)\.env\.(example|sample|template)|(^|\/)(openapi|swagger)[^/]*\.(ya?ml|json)$|(^|\/)docusaurus\.config\.[cm]?[jt]s$|\.stories\.[cm]?[jt]sx?$|(^|\/)\.secrets\.baseline$/i;
 export const EXAMPLE_PATH = /(^|\/)(docs?_src|docs?|examples?|samples?|tutorials?)\//i;
-const LOOSE_SECRET_RULES = new Set(["private-key", "generic-assignment", "db-url-password"]);
+const LOOSE_SECRET_RULES = new Set(["private-key", "generic-assignment", "env-assignment", "db-url-password"]);
+const LONG_LINE_SECRET_RULES = new Set(["private-key", ...PROVIDER_RULES]);
 const SKIP_PATH = /(^|\/)(node_modules|vendor|dist|build|\.git|__pycache__|\.venv|venv|target)\//;
 const SKIP_FILE = /(\.min\.js|\.map|package-lock\.json|yarn\.lock|pnpm-lock\.yaml|go\.sum|\.lock)$/;
 // A settings key that lists what is NOT allowed: a line there forbids an algorithm, it doesn't use it.
@@ -49,8 +50,9 @@ export function shouldScan(path: string): boolean {
   return true;
 }
 
-function trimSnippet(line: string): string {
-  const t = line.trim();
+/** A source line for output: secrets masked first, then shortened, so a cut can't leave part of a secret showing. */
+export function trimSnippet(line: string): string {
+  const t = redactSecrets(line).trim();
   return t.length > 160 ? `${t.slice(0, 157)}...` : t;
 }
 
@@ -191,17 +193,18 @@ export function scanLines(path: string, lines: { no: number; text: string }[], c
 
   for (let idx = 0; idx < lines.length; idx++) {
     const { no: lineNo, text: raw } = lines[idx];
-    if (raw.length > MAX_LINE) continue;
-
+    // A very long line (minified code, a one-line JSON key file) is only checked for a service's own token formats and private keys.
+    const longLine = raw.length > MAX_LINE;
 
     // Secrets: every text file.
-    for (const hit of findSecrets(raw)) {
+    for (const hit of findSecrets(raw, path, longLine ? LONG_LINE_SECRET_RULES : undefined)) {
       // A private-key header only counts when real key material follows it (docs often show "XXXX").
       if (hit.rule.id === "private-key" && !hasKeyMaterial(raw, lines[idx + 1])) continue;
       // Docs are full of example passwords; only specific token formats count there.
-      if (hit.rule.id === "generic-assignment" && (DOC_FILE.test(path) || LOCALE_PATH.test(path) || TYPES_FILE.test(path) || COMMENT_LINE.test(raw))) continue;
+      if ((hit.rule.id === "generic-assignment" || hit.rule.id === "env-assignment") && (DOC_FILE.test(path) || LOCALE_PATH.test(path) || TYPES_FILE.test(path) || COMMENT_LINE.test(raw))) continue;
       if (hit.rule.id === "db-url-password" && DOC_FILE.test(path)) continue;
-      if (TEST_PATH.test(path)) continue;
+      // Test code is full of throwaway passwords and keys, but a service's own live token format counts there too.
+      if (TEST_PATH.test(path) && !(PROVIDER_RULES.has(hit.rule.id) && looksLive(hit.value))) continue;
       if (LOOSE_SECRET_RULES.has(hit.rule.id) && (EXAMPLE_PATH.test(path) || EXAMPLE_FILE.test(path) || DOC_FILE.test(path))) continue;
       findings.push({
         kind: "secret",
@@ -217,6 +220,7 @@ export function scanLines(path: string, lines: { no: number; text: string }[], c
         fix: "Revoke it and issue a new one, then load it from a secret store. Deleting it from the code leaves it in git history.",
       });
     }
+    if (longLine) continue;
 
     // Crypto: language-scoped rules. Type declarations and comments describe code; they don't run it.
     if (TYPES_FILE.test(path) || COMMENT_LINE.test(raw)) continue;
@@ -279,6 +283,11 @@ export function scanLines(path: string, lines: { no: number; text: string }[], c
   joinJwk(findings, lang, lines);
   // Infrastructure config: test fixtures and examples are written to be wrong or to show options.
   if (!TEST_PATH.test(path) && !EXAMPLE_PATH.test(path)) findings.push(...scanInfra(path, lines));
+  // Every snippet shown anywhere, whatever kind of finding it belongs to, has its secrets masked.
+  for (const f of findings) {
+    if (f.snippet) f.snippet = redactSecrets(f.snippet);
+    if (f.via) for (const v of f.via) if (v.note) v.note = redactSecrets(v.note);
+  }
   return dedupe(findings);
 }
 
@@ -409,6 +418,12 @@ function weakHashForSecurity(raw: string, lines: { no: number; text: string }[],
 }
 
 const KEY_BODY = /^[A-Za-z0-9+/=]{40,}$/;
+/** A token in test code that looks issued, not typed: random enough, with no long run of one character. */
+function looksLive(value: string): boolean {
+  const body = value.replace(/^[A-Za-z]+[_-]|^(?:AKIA|ASIA|AIza)/, "");
+  return entropy(body) >= 4 && !/(.)\1{3}/.test(body);
+}
+
 function hasKeyMaterial(line: string, next?: { no: number; text: string }): boolean {
   const after = line.split(/PRIVATE KEY(?: BLOCK)?-----/)[1] ?? "";
   // Escaped line breaks inside a string: "\n", "\r\n" or "\r" (Windows-style keys pasted into code).

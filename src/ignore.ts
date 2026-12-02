@@ -11,7 +11,8 @@
 //   example.com                every finding on a website, any port (quantum-scan map)
 //
 // Windows-style paths (legacy\old.py) work too.
-// Leaked keys and passwords can't be ignored by rule, only by file, so one line can't hide every secret.
+// Leaked keys and passwords can't be ignored by rule or by folder, only file by file, so one line can't hide
+// every secret. Whatever the file hides is counted in the output.
 
 import type { Finding } from "./types.ts";
 
@@ -69,7 +70,9 @@ export function applyIgnore(findings: Finding[], entries: Entry[]): { kept: Find
     const hit = entries.some((e) => {
       if (e.rule && e.path) return e.rule === f.ruleId && pathMatches(e.path, f.file);
       if (e.rule) return e.rule === f.ruleId && f.kind !== "secret";
-      return e.path ? pathMatches(e.path, f.file) : false;
+      if (!e.path) return false;
+      if (f.kind === "secret") return e.path === f.file.split("\\").join("/");
+      return pathMatches(e.path, f.file);
     });
     if (hit) ignored[f.ruleId] = (ignored[f.ruleId] ?? 0) + 1;
     else kept.push(f);

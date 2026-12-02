@@ -90,8 +90,11 @@ test("ignore file: by rule, file or folder; secrets only by file", () => {
   const { kept, ignored } = applyIgnore(findings, parseIgnore(`# reviewed\nrule:${weak}\nlegacy/\n${secret ? `rule:${secret}` : ""}\n`));
   assert.ok(rules.length >= 1);
   assert.ok(!kept.some((f) => f.ruleId === weak));
-  assert.ok(!kept.some((f) => f.file.startsWith("legacy/")));
+  assert.ok(!kept.some((f) => f.file.startsWith("legacy/") && f.kind !== "secret"));
   if (secret) assert.ok(kept.some((f) => f.ruleId === secret && f.file === "app/a.py"));
+  // A folder entry no longer hides a leaked key; only an exact file entry does.
+  if (secret) assert.ok(kept.some((f) => f.ruleId === secret && f.file === "legacy/b.py"));
+  if (secret) assert.ok(!applyIgnore(findings, parseIgnore("legacy/b.py\n")).kept.some((f) => f.file === "legacy/b.py"));
   assert.ok((ignored[weak] ?? 0) >= 1);
 });
 

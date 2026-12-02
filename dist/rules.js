@@ -192,7 +192,7 @@ export const CRYPTO_RULES = [
     { id: "java-tls-old", langs: ["java"], pattern: /\bSSLContext\.getInstance\s*\(\s*"(?:SSLv3|TLSv1|TLSv1\.1)"|\bsetEnabledProtocols\s*\(.*"(?:SSLv3|TLSv1|TLSv1\.1)"/, algorithm: "TLS 1.0/1.1" },
     { id: "java-tls-groups", langs: ["java"], pattern: /["']jdk\.tls\.namedGroups["']\s*,\s*["']([^"']+)["']/, algorithm: (m) => (groupsLackMlkem(m[1]) ? "TLS key exchange" : null) },
     { id: "java-weak-hash", langs: ["java"], pattern: /MessageDigest\.getInstance\s*\(\s*"(MD5|SHA-?1)"/, algorithm: (m) => hashOrCipher(m[1]) },
-    { id: "java-keysize", langs: ["java"], pattern: /\.initialize\s*\(\s*(\d{3,4})\s*[,)]/, algorithm: (m) => (Number(m[1]) < 2048 && Number(m[1]) >= 512 ? "RSA" : null), keySize: /\.initialize\s*\(\s*(\d{3,4})/ },
+    { id: "java-keysize", langs: ["java"], pattern: /\.initialize\s*\(\s*(\d{3,4})\s*(?:\)|,(?!\s*\d))/, algorithm: (m) => (Number(m[1]) < 2048 && Number(m[1]) >= 512 ? "RSA" : null), keySize: /\.initialize\s*\(\s*(\d{3,4})/ },
     // ---------- JSON Web Keys, JOSE and JWT settings in data and config ----------
     // A JWKS or a single JWK as JSON: in a .json file, a config file, or a string in code.
     { id: "jwk-kty", langs: CODE_AND_CONFIG, pattern: /["']kty["']\s*:\s*["'](RSA|EC|OKP)["']/, algorithm: (m) => jwkAlgorithm(m[1], m.input ?? ""), detail: (m) => ({ curve: curveIn(m.input?.match(/["']crv["']\s*:\s*["']([^"']+)["']/)?.[1] ?? "") }) },

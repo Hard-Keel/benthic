@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: PolyForm-Shield-1.0.0
 // Copyright 2026 Hard Keel (https://hardkeel.com)
 // Leaked-credential detection. A bonus check that rides along with the crypto scan.
+// Files where settings are written unquoted, one per line: .env files, shell scripts, ini and properties files.
+// Dockerfile ENV and ARG lines are checked with the rest of the Dockerfile settings.
+export const ENV_STYLE_FILE = /(^|\/)\.env(\.[A-Za-z0-9_-]+)?$|(^|\/)\.envrc$|\.(sh|bash|zsh|ksh|ini|cfg|conf|cnf|properties|env)$/i;
 export const SECRET_RULES = [
     { id: "private-key", name: "Private key", pattern: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----/ },
-    { id: "aws-access-key-id", name: "AWS access key", pattern: /\b((?:AKIA|ASIA|AGPA|AIDA|AROA)[0-9A-Z]{16})\b/, group: 1 },
+    { id: "aws-access-key-id", name: "AWS access key", pattern: /\b((?:AKIA|ASIA)[0-9A-Z]{16})\b/, group: 1 },
+    { id: "aws-secret-access-key", name: "AWS secret access key", pattern: /\b[A-Za-z0-9_]*(?:aws[A-Za-z0-9_]*secret|secret[_-]?access[_-]?key)[A-Za-z0-9_]*["']?\s*[:=]\s*["']?([A-Za-z0-9\/+]{40})(?![A-Za-z0-9\/+=])/i, group: 1, minEntropy: 4 },
     { id: "github-token", name: "GitHub token", pattern: /\b(gh[pousr]_[A-Za-z0-9]{36,255})\b/, group: 1 },
     { id: "github-fine-grained-pat", name: "GitHub token", pattern: /\b(github_pat_[A-Za-z0-9_]{60,255})\b/, group: 1 },
     { id: "gitlab-pat", name: "GitLab token", pattern: /\b(glpat-[A-Za-z0-9_-]{20,})\b/, group: 1 },
@@ -19,20 +23,39 @@ export const SECRET_RULES = [
     {
         id: "generic-assignment",
         name: "Hardcoded secret",
-        pattern: /\b[A-Za-z0-9_]*(?:api[_-]?key|secret|token|passwd|password|private[_-]?key)[A-Za-z0-9_]*["']?\s*[:=]\s*["']([^"'\s]{16,})["']/i,
+        pattern: /\b[A-Za-z0-9_]*(?:api[_-]?key|secret|token|passwd|password|private[_-]?key)[A-Za-z0-9_]*["']?\s*[:=]\s*["']([^"'\s]{12,})["']/i,
         group: 1,
         minEntropy: 3.5,
+    },
+    {
+        // Unquoted values in settings files and scripts: DB_PASSWORD=Sup3rS3cret99, export API_TOKEN=...
+        id: "env-assignment",
+        name: "Hardcoded secret",
+        pattern: /^\s*(?:export\s+)?([A-Za-z0-9_.-]*(?:api[_-]?key|secret|token|passwd|password|private[_-]?key)[A-Za-z0-9_.-]*)\s*=\s*([^\s"'`$#;|&<>(){}\[\]]{12,})\s*(?:[#;].*)?$/i,
+        group: 2,
+        minEntropy: 3,
+        files: ENV_STYLE_FILE,
     },
 ];
 const PLACEHOLDER = /(example|sample|dummy|changeme|change_me|placeholder|your[_-]|^your|xxxx|\*\*\*\*|<[^>]+>|\$\{|\{\{|process\.env|os\.environ|getenv|redacted|test)/i;
 // Documentation tokens like "xoxb-1234567890-abcdefghij".
 const FAKE_SEQUENCE = /1234567890|0123456789|abcdefghij|zyxwvutsrq/;
 // Names that hold something about a secret, not the secret itself (SECRET_KEY_PREFIX, password_template).
-const NOT_A_SECRET_NAME = /(template|prefix|suffix|header|_name|name_|field|path|url|label|message|_msg|_type|type_|format|pattern|regex|tokeniz|hashed|token_?(?:roles_?)?key|_uid|invalid|not_?found|expir|permission|^\W*has_|repo|class|checksum|params?\b|req_?(?:query|body))/i;
+// These words count only as the last word of the name, so DEPLOY_REPO_TOKEN is still a token.
+const NOT_A_SECRET_LAST_WORD = new Set(["template", "prefix", "suffix", "header", "headers", "name", "field", "path", "url", "label", "message", "msg", "type", "format", "pattern", "regex", "uid", "class", "checksum", "param", "params", "repo"]);
+const NOT_A_SECRET_ANYWHERE = /(tokeniz|hashed|token_?(?:roles_?)?key|invalid|not_?found|expir|permission|^\W*has_|req_?(?:query|body)|_type_|_name_|_path_|_url_)/i;
+/** Whether a variable or setting name is about a secret (its name, where it lives) rather than holding one. */
+export function notASecretName(name) {
+    const clean = name.replace(/^\W+|\W+$/g, "");
+    if (NOT_A_SECRET_ANYWHERE.test(clean) || NOT_A_SECRET_ANYWHERE.test(clean.replace(/([a-z0-9])([A-Z])/g, "$1_$2")))
+        return true;
+    const words = clean.replace(/([a-z0-9])([A-Z])/g, "$1_$2").split(/[^A-Za-z0-9]+/).filter(Boolean);
+    return words.length > 1 && NOT_A_SECRET_LAST_WORD.has(words[words.length - 1].toLowerCase());
+}
 /** The generic "name = value" rule is noisy; drop the shapes that are almost never real secrets. */
 function looksLikeSecretAssignment(match, value, line) {
-    const name = match.split(/["']?\s*[:=]/)[0];
-    if (NOT_A_SECRET_NAME.test(name))
+    const name = match.split(/["']?\s*[:=]/)[0].replace(/^\s*export\s+/, "");
+    if (notASecretName(name))
         return false;
     if (/^\s*(>>>|\.\.\.)\s/.test(line))
         return false; // doctest example
@@ -89,32 +112,81 @@ export function entropy(s) {
     }
     return h;
 }
+// Token prefixes that are public (they only say which service issued the token), so a masked value can keep them.
+const PUBLIC_PREFIX = /^(AKIA|ASIA|AGPA|AIDA|AROA|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|(?:sk|rk)_live_|AIza|sk-ant-|sk-(?:proj|svcacct|admin)-|SG\.|npm_|https:\/\/hooks\.slack\.com\/services\/)/;
+/** A secret with nothing of its own left: only a public prefix like AKIA or ghp_ stays, so a short password gives away nothing. */
 export function mask(value) {
-    if (value.length <= 8)
-        return "****";
-    return `${value.slice(0, 4)}${"*".repeat(Math.min(12, value.length - 4))}`;
+    const prefix = value.match(PUBLIC_PREFIX)?.[0] ?? "";
+    return `${prefix}${"*".repeat(12)}`;
 }
-export function findSecrets(line) {
+const PEM_PRIVATE = /-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----/;
+const GLOBAL_RULES = new Map();
+function globalPattern(rule) {
+    let g = GLOBAL_RULES.get(rule);
+    if (!g)
+        GLOBAL_RULES.set(rule, (g = new RegExp(rule.pattern.source, rule.pattern.flags.includes("g") ? rule.pattern.flags : rule.pattern.flags + "g")));
+    g.lastIndex = 0;
+    return g;
+}
+/**
+ * A line with every secret on it masked, for any output that shows source text. Every match of every rule is
+ * masked, whatever the filters decided, and everything after a private key header is cut, since the key's
+ * body often follows it on the same line ("-----BEGIN PRIVATE KEY-----\nMIIE...").
+ */
+export function redactSecrets(line) {
+    let out = line;
+    const pem = out.match(PEM_PRIVATE);
+    if (pem)
+        out = `${out.slice(0, (pem.index ?? 0) + pem[0].length)} [key material removed]`;
+    for (const rule of SECRET_RULES) {
+        if (rule.id === "private-key")
+            continue;
+        const values = new Set();
+        for (const m of out.matchAll(globalPattern(rule))) {
+            const v = m[rule.group ?? 0];
+            if (v && v.length >= 6)
+                values.add(v);
+        }
+        for (const v of [...values].sort((a, b) => b.length - a.length))
+            out = out.split(v).join(mask(v));
+    }
+    return out;
+}
+/** Rules that are a service's own token format: they count anywhere, test code included. */
+export const PROVIDER_RULES = new Set(SECRET_RULES.filter((r) => !["private-key", "generic-assignment", "env-assignment", "db-url-password"].includes(r.id)).map((r) => r.id));
+export function findSecrets(line, path = "", only) {
     const hits = [];
     for (const rule of SECRET_RULES) {
-        const m = line.match(rule.pattern);
-        if (!m)
+        if (only && !only.has(rule.id))
             continue;
-        const value = m[rule.group ?? 0] ?? m[0];
-        if (rule.id !== "private-key" && (PLACEHOLDER.test(value) || FAKE_SEQUENCE.test(value)))
+        if (rule.files && !rule.files.test(path))
             continue;
-        if (rule.minEntropy !== undefined && entropy(value) < rule.minEntropy)
+        if (!rule.pattern.test(line))
             continue;
-        if (rule.id === "generic-assignment" && !looksLikeSecretAssignment(m[0], value, line))
-            continue;
-        if (rule.id === "db-url-password" && /^(pass(word)?|passwd|pwd|secret)$/i.test(value))
-            continue;
-        // A database on this machine (CI services, local dev) has a throwaway password.
-        if (rule.id === "db-url-password" && /@(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(m[0] + line.slice((m.index ?? 0) + m[0].length, (m.index ?? 0) + m[0].length + 12)))
-            continue;
-        hits.push({ rule, value });
+        const matches = rule.id === "private-key" ? [line.match(rule.pattern)] : [...line.matchAll(globalPattern(rule))];
+        const seen = new Set();
+        for (const m of matches) {
+            const value = m[rule.group ?? 0] ?? m[0];
+            if (seen.has(value))
+                continue;
+            seen.add(value);
+            // A placeholder next to a real key on the same line doesn't hide the real one, so each value is checked on its own.
+            if (rule.id !== "private-key" && (PLACEHOLDER.test(value) || FAKE_SEQUENCE.test(value)))
+                continue;
+            if (rule.minEntropy !== undefined && entropy(value) < rule.minEntropy)
+                continue;
+            if ((rule.id === "generic-assignment" || rule.id === "env-assignment") && !looksLikeSecretAssignment(m[0], value, line))
+                continue;
+            if (rule.id === "db-url-password" && /^(pass(word)?|passwd|pwd|secret)$/i.test(value))
+                continue;
+            // A database on this machine (CI services, local dev) has a throwaway password.
+            if (rule.id === "db-url-password" && /@(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(m[0] + line.slice((m.index ?? 0) + m[0].length, (m.index ?? 0) + m[0].length + 12)))
+                continue;
+            hits.push({ rule, value });
+        }
     }
-    // The generic rule only counts when nothing specific matched the line.
-    const specific = hits.filter((h) => h.rule.id !== "generic-assignment");
+    // The generic rules only count when nothing specific matched the line.
+    const generic = (h) => h.rule.id === "generic-assignment" || h.rule.id === "env-assignment";
+    const specific = hits.filter((h) => !generic(h));
     return specific.length ? specific : hits;
 }

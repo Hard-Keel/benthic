@@ -87,10 +87,16 @@ Options:
                                quantum-vulnerable, increase (more than the baseline),
                                profile (anything --profile rules out),
                                policy (anything your policy rules out),
-                               or none (default: secret,weak-now,exposed)
+                               or none (default: secret,weak-now,exposed). Anything else
+                               stops the scan with exit code 2
   --policy <file>              Your encryption policy in YAML: algorithms not allowed,
                                smallest key sizes, exceptions, severities (default:
                                .quantum-scan.yml in the scanned folder, if there is one)
+  --ignore-file <file>         Read what to ignore from this file instead of the
+                               .quantum-scan-ignore in the scanned folder
+  --no-repo-config             Don't read .quantum-scan-ignore or .quantum-scan.yml from
+                               the scanned folder. Use it on pull requests from people you
+                               don't know, since those files arrive with the change
   --profile cnsa2              Also list what NSA's CNSA 2.0 suite doesn't allow, like
                                AES-128, SHA-256 or ML-KEM-768 (doesn't change the grade)
   --baseline <file>            Compare with an earlier run: a CBOM from --cbom, or
@@ -129,8 +135,13 @@ Sharing: unless you turn it off, each run sends an anonymized summary: rounded c
 which checks fired and which encryption types were found. Never code, keys, server
 names, IP addresses or company name. Details: https://hardkeel.com/privacy/
 `;
-function parseArgs(argv) {
-    const flags = new Set(["quiet", "help", "version", "offline", "all", "json", "no-cache"]);
+const FLAGS = new Set(["quiet", "help", "version", "offline", "all", "json", "no-cache", "no-repo-config"]);
+const VALUE_OPTIONS = new Set(["format", "output", "cbom", "report", "badge", "name", "fail-on", "policy", "profile", "baseline", "ignore-file", "scope", "out", "provider", "region", "subscription", "project", "location", "html", "platform"]);
+/**
+ * Options and the folder. An option this tool doesn't know, or one that needs a value and has none, is an
+ * error: guessing would swallow the folder name (--colour src) or quietly turn a check off.
+ */
+export function parseArgs(argv) {
     const opts = {};
     const rest = [];
     for (let i = 0; i < argv.length; i++) {
@@ -139,15 +150,36 @@ function parseArgs(argv) {
             rest.push(a);
             continue;
         }
-        const [k, v] = a.slice(2).split("=", 2);
-        if (flags.has(k))
+        const eq = a.indexOf("=");
+        const k = eq < 0 ? a.slice(2) : a.slice(2, eq);
+        const v = eq < 0 ? undefined : a.slice(eq + 1);
+        if (FLAGS.has(k))
             opts[k] = true;
+        else if (!VALUE_OPTIONS.has(k))
+            return { opts, dir: rest[0] ?? ".", error: `Unknown option --${k}. Run quantum-scan --help for the list.` };
         else if (v !== undefined)
             opts[k] = v;
+        else if (i + 1 < argv.length && !argv[i + 1].startsWith("--"))
+            opts[k] = argv[++i];
         else
-            opts[k] = argv[++i] ?? "";
+            return { opts, dir: rest[0] ?? ".", error: `--${k} needs a value.` };
     }
     return { opts, dir: rest[0] ?? "." };
+}
+export const FAIL_ON = ["secret", "weak-now", "exposed", "quantum-vulnerable", "increase", "profile", "policy", "none"];
+/** The --fail-on list, or what's wrong with it. A misspelled entry would otherwise turn the check off. */
+export function parseFailOn(value) {
+    if (value === undefined)
+        return { list: ["secret", "weak-now", "exposed"] };
+    const list = value.split(",").map((x) => x.trim()).filter(Boolean);
+    const bad = list.filter((x) => !FAIL_ON.includes(x));
+    if (!list.length || bad.length)
+        return { error: `${bad.length ? `Unknown --fail-on "${bad.join(", ")}"` : "--fail-on is empty"}. Use ${FAIL_ON.join(", ")}, separated by commas.` };
+    return { list };
+}
+/** A path for the terminal: no control characters, so a file name can't rewrite what a reviewer sees. */
+export function safeText(s) {
+    return s.replace(/[\u0000-\u001f\u007f-\u009f]/g, "?");
 }
 /**
  * The scanned folder's path inside its git repository, so SARIF paths start at the repository root
@@ -163,8 +195,13 @@ export function repoPrefix(dir) {
             return "";
     }
 }
-function textReport(findings, filesScanned, quiet, score, inventory = [], libraries = [], pqc = []) {
+export function suppressedLine(s) {
+    return `Hidden by ${s.file}: ${s.count} finding${s.count === 1 ? "" : "s"}${s.secrets ? `, including ${s.secrets} leaked key${s.secrets === 1 ? "" : "s"} or password${s.secrets === 1 ? "" : "s"}` : ""}. Review changes to that file the way you review code.`;
+}
+function textReport(findings, filesScanned, quiet, score, inventory = [], libraries = [], pqc = [], suppressed) {
     const out = [`Hard Keel Quantum Scan · ${filesScanned} file${filesScanned === 1 ? "" : "s"} scanned`, "", gradeSentence(score), ""];
+    if (suppressed?.count)
+        out.push(suppressedLine(suppressed), "");
     if (!findings.length) {
         out.push("Nothing found. No leaked keys, weak or quantum-breakable encryption, or exposed settings.");
     }
@@ -178,10 +215,10 @@ function textReport(findings, filesScanned, quiet, score, inventory = [], librar
             if (note)
                 out.push(`  ${note}`);
             for (const f of list) {
-                out.push(`  ${f.file}${f.line > 0 ? `:${f.line}` : ""}  ${shortLabel(f)}`);
+                out.push(`  ${safeText(f.file)}${f.line > 0 ? `:${f.line}` : ""}  ${shortLabel(f)}`);
                 // Where the value came from, when it isn't on the line: a constant, or a caller.
                 for (const v of f.via ?? [])
-                    out.push(`    from ${v.file}:${v.line}  ${v.note}`);
+                    out.push(`    from ${safeText(v.file)}:${v.line}  ${safeText(v.note)}`);
                 out.push(`    ${f.fix}`);
             }
         };
@@ -226,7 +263,11 @@ export function main(argv) {
 }
 /** The folder scan. Returns its exit code and the counts the anonymized summary may use. */
 export function scanCommand(argv, image) {
-    const { opts, dir } = parseArgs(argv);
+    const { opts, dir, error } = parseArgs(argv);
+    if (error) {
+        console.error(error);
+        return { code: 2 };
+    }
     if (opts.help) {
         process.stdout.write(HELP);
         return { code: 0 };
@@ -236,6 +277,18 @@ export function scanCommand(argv, image) {
         return { code: 0 };
     }
     const str = (k) => (typeof opts[k] === "string" ? opts[k] : undefined);
+    const failOnParsed = parseFailOn(str("fail-on"));
+    if ("error" in failOnParsed) {
+        console.error(failOnParsed.error);
+        return { code: 2 };
+    }
+    const format = str("format") ?? "text";
+    if (!["text", "json", "sarif", "sonar", "cyclonedx", "cbom"].includes(format)) {
+        console.error(`Unknown --format "${format}". Use text, json, sarif, cyclonedx or sonar.`);
+        return { code: 2 };
+    }
+    // The ignore file and the policy arrive with the code. --no-repo-config leaves them out, for changes from people you don't know.
+    const repoConfig = opts["no-repo-config"] !== true;
     let walked;
     if (image)
         walked = { files: image.files, unreadable: [] };
@@ -268,8 +321,17 @@ export function scanCommand(argv, image) {
                 (scanned.libraries ??= []).push(l);
     }
     const { filesScanned, pqc } = scanned;
-    const ignorePath = join(dir, IGNORE_FILE);
-    const { kept: findings, ignored } = applyIgnore(scanned.findings, existsSync(ignorePath) ? parseIgnore(readFileSync(ignorePath, "utf8")) : []);
+    // An image's own files are what's being checked, so an ignore file inside it doesn't count.
+    const ignorePath = str("ignore-file") ?? (repoConfig && !image ? join(dir, IGNORE_FILE) : undefined);
+    if (str("ignore-file") && !existsSync(str("ignore-file"))) {
+        console.error(`Can't read the ignore file ${str("ignore-file")}.`);
+        return { code: 2 };
+    }
+    const { kept: findings, ignored } = applyIgnore(scanned.findings, ignorePath && existsSync(ignorePath) ? parseIgnore(readFileSync(ignorePath, "utf8")) : []);
+    const hiddenCount = Object.values(ignored).reduce((a, b) => a + b, 0);
+    const suppressed = hiddenCount && ignorePath ? { file: str("ignore-file") ?? IGNORE_FILE, count: hiddenCount, secrets: scanned.findings.filter((f) => f.kind === "secret").length - findings.filter((f) => f.kind === "secret").length, rules: ignored } : undefined;
+    if (suppressed && format !== "text")
+        console.error(suppressedLine(suppressed));
     const score = readinessScore(findings, pqc);
     const repo = str("name") ?? image?.summary.tags[0] ?? dir;
     let diff;
@@ -291,7 +353,7 @@ export function scanCommand(argv, image) {
     const profile = profileName ? checkProfile(profileName, findings, scanned.inventory) : undefined;
     // Your own policy: --policy, or .quantum-scan.yml at the top of the folder.
     let policy;
-    const policyPath = str("policy") ?? (image ? undefined : POLICY_FILES.map((n) => join(dir, n)).find((p) => existsSync(p)));
+    const policyPath = str("policy") ?? (image || !repoConfig ? undefined : POLICY_FILES.map((n) => join(dir, n)).find((p) => existsSync(p)));
     if (policyPath) {
         try {
             policy = parsePolicy(readFileSync(policyPath, "utf8"));
@@ -312,23 +374,18 @@ export function scanCommand(argv, image) {
         writeFileSync(cbomPath, JSON.stringify(buildCbom(findings, { repo, toolVersion: VERSION, pqc }, scanned.inventory, scanned.libraries), null, 2) + "\n");
     const reportPath = str("report");
     if (reportPath)
-        writeFileSync(reportPath, migrationReportMarkdown(repo, findings, new Date().toISOString().slice(0, 10), score) + "\n");
-    const format = str("format") ?? "text";
+        writeFileSync(reportPath, migrationReportMarkdown(repo, findings, new Date().toISOString().slice(0, 10), score, undefined, suppressed ? suppressedLine(suppressed) : undefined) + "\n");
     let body;
     if (format === "json")
-        body = JSON.stringify({ tool: "hard-keel-quantum-scan", version: VERSION, filesScanned, score, findings, inventory: scanned.inventory, libraries: scanned.libraries ?? [], ...pqcRelianceField(pqcReliance(pqc, scanned.inventory)), ...(diff ? { baseline: diff } : {}), ...(profile ? { profile } : {}), ...(policyResult ? { policy: policyResult } : {}), ...(image ? { image: image.summary } : {}) }, null, 2);
+        body = JSON.stringify({ tool: "hard-keel-quantum-scan", version: VERSION, filesScanned, score, findings, inventory: scanned.inventory, libraries: scanned.libraries ?? [], ...pqcRelianceField(pqcReliance(pqc, scanned.inventory)), ...(diff ? { baseline: diff } : {}), ...(profile ? { profile } : {}), ...(policyResult ? { policy: policyResult } : {}), ...(image ? { image: image.summary } : {}), ...(suppressed ? { suppressed } : {}) }, null, 2);
     else if (format === "sarif")
-        body = JSON.stringify(buildSarif(findings, VERSION, { uriPrefix: image ? "" : repoPrefix(dir), policy: policyResult?.violations }), null, 2);
+        body = JSON.stringify(buildSarif(findings, VERSION, { uriPrefix: image ? "" : repoPrefix(dir), policy: policyResult?.violations, suppressed }), null, 2);
     else if (format === "sonar")
         body = JSON.stringify(buildSonar(findings, { pathPrefix: image ? "" : repoPrefix(dir), policy: policyResult?.violations }), null, 2);
     else if (format === "cyclonedx" || format === "cbom")
         body = JSON.stringify(buildCbom(findings, { repo, toolVersion: VERSION, pqc }, scanned.inventory, scanned.libraries), null, 2);
-    else if (format === "text")
-        body = (image ? `${imageText(image.summary)}\n\n` : "") + textReport(findings, filesScanned, opts.quiet === true, score, scanned.inventory, scanned.libraries, pqc) + (profile ? `\n\n${profileText(profile)}` : "") + (policyResult ? `\n\n${policyText(policyResult)}` : "") + (diff ? `\n\n${baselineText(diff)}` : "");
-    else {
-        console.error(`Unknown --format "${format}". Use text, json, sarif, cyclonedx or sonar.`);
-        return { code: 2 };
-    }
+    else
+        body = (image ? `${imageText(image.summary)}\n\n` : "") + textReport(findings, filesScanned, opts.quiet === true, score, scanned.inventory, scanned.libraries, pqc, suppressed) + (profile ? `\n\n${profileText(profile)}` : "") + (policyResult ? `\n\n${policyText(policyResult)}` : "") + (diff ? `\n\n${baselineText(diff)}` : "");
     const outPath = str("output");
     if (outPath) {
         writeFileSync(outPath, body + "\n");
@@ -336,7 +393,7 @@ export function scanCommand(argv, image) {
     }
     else
         console.log(body);
-    const failOn = (str("fail-on") ?? "secret,weak-now,exposed").split(",").map((s) => s.trim());
+    const failOn = [...failOnParsed.list];
     if (policy?.fail && !failOn.includes("policy"))
         failOn.push("policy");
     if (failOn.includes("policy") && !policyResult) {
@@ -444,7 +501,11 @@ async function proveCommand(domain, s) {
 }
 /** Lists hostnames under a domain from public certificate logs. One request to crt.sh; none of the hosts are contacted. */
 export async function hostsCommand(args, s, fetchFn) {
-    const { opts, dir } = parseArgs(args);
+    const { opts, dir, error } = parseArgs(args);
+    if (error) {
+        console.error(error);
+        return 2;
+    }
     const domain = ctDomain(dir);
     if (!domain) {
         console.error("Usage: quantum-scan hosts <domain> [--all] [--json], for example quantum-scan hosts example.com");
@@ -464,6 +525,10 @@ export async function hostsCommand(args, s, fetchFn) {
     else
         process.stdout.write(hostsText(r, Boolean(opts.all)));
     return 0;
+}
+/** map and cloud take --fail-on broken or none; anything else is a mistake, not a pass. */
+export function checkMapFailOn(v) {
+    return v === undefined || v === "broken" || v === "none" ? undefined : `Unknown --fail-on "${v}". Use broken or none.`;
 }
 const csv = (v, re) => (v ?? "").split(",").map((x) => x.trim()).filter((x) => re.test(x));
 /** The scope a `cloud` run asked for, or what's wrong with the options. */
@@ -491,12 +556,21 @@ export function cloudScopeFromArgs(opts) {
 const CLOUD_COVERAGE = "This report lists what the scanner read from the cloud accounts named above: keys in the provider's key service, certificates and certificate authorities, TLS settings on load balancers, CDNs, APIs, apps and file transfer servers, and whether databases, caches, storage and file systems require encryption. It does not read the data itself, your code or your servers. Run quantum-scan on your code and quantum-scan map for websites, networks and machines.";
 /** Live cloud accounts, read-only. Returns its exit code and the counts the anonymized summary may use. */
 export async function cloudCommand(argv, runner) {
-    const { opts } = parseArgs(argv);
+    const { opts, error } = parseArgs(argv);
+    if (error) {
+        console.error(error);
+        return { code: 2 };
+    }
     if (opts.help) {
         process.stdout.write(HELP);
         return { code: 0 };
     }
     const str = (k) => (typeof opts[k] === "string" ? opts[k] : undefined);
+    const mapFailOn = checkMapFailOn(str("fail-on"));
+    if (mapFailOn) {
+        console.error(mapFailOn);
+        return { code: 2 };
+    }
     const parsed = cloudScopeFromArgs(opts);
     if ("error" in parsed) {
         console.error(parsed.error);
@@ -597,6 +671,10 @@ export async function tlsCommand(args, hs, ssh) {
     const findings = results.flatMap((r) => r.findings);
     const cbom = () => buildCbom(findings, { repo: targets.map((t) => t.label).join(", "), toolVersion: VERSION });
     const format = typeof opts.format === "string" ? opts.format : "text";
+    if (!["text", "json", "cyclonedx", "cbom"].includes(format)) {
+        console.error(`Unknown --format "${format}". Use text, json or cyclonedx.`);
+        return 2;
+    }
     const body = format === "json" ? JSON.stringify({ version: VERSION, results }, null, 2) : format === "cyclonedx" || format === "cbom" ? JSON.stringify(cbom(), null, 2) : tlsText(results);
     if (typeof opts.output === "string" && opts.output)
         writeFileSync(opts.output, body + "\n");
@@ -612,7 +690,11 @@ export async function tlsCommand(args, hs, ssh) {
 }
 /** quantum-scan diff <before> <after>: two encryption inventories, compared. */
 export function diffCommand(args) {
-    const { opts } = parseArgs(args);
+    const { opts, error } = parseArgs(args);
+    if (error) {
+        console.error(error);
+        return 2;
+    }
     const files = args.filter((a, i) => !a.startsWith("--") && !(i > 0 && /^--(format|output|fail-on)$/.test(args[i - 1])));
     if (opts.help || files.length !== 2) {
         console.error("Usage: quantum-scan diff <before.cbom.json> <after.cbom.json> [--format text|json] [--output <file>] [--fail-on added,removed,changed,new-risk]");
@@ -671,8 +753,13 @@ export async function run(argv, deps = {}) {
         return out.code;
     }
     if (cmd === "map") {
-        const { opts } = parseArgs(rest);
+        const { opts, error } = parseArgs(rest);
         const str = (k) => (typeof opts[k] === "string" ? opts[k] : undefined);
+        const bad = error ?? checkMapFailOn(str("fail-on"));
+        if (bad) {
+            console.error(bad);
+            return 2;
+        }
         if (opts.help) {
             process.stdout.write(HELP);
             return 0;
@@ -692,7 +779,11 @@ export async function run(argv, deps = {}) {
         return out.code;
     }
     if (cmd === "image") {
-        const { opts, dir } = parseArgs(rest);
+        const { opts, dir, error } = parseArgs(rest);
+        if (error) {
+            console.error(error);
+            return 2;
+        }
         if (opts.help || !rest.length) {
             process.stdout.write(HELP);
             return rest.length ? 0 : 2;

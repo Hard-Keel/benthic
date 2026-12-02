@@ -24,8 +24,16 @@ function riskLabel(f) {
         return "Exposed setting";
     return "Quantum-vulnerable";
 }
-function esc(s) {
-    return s.replace(/\|/g, "\\|").replace(/`/g, "'");
+/**
+ * Text for a Markdown table cell or code span. File names come from the scanned repository and can hold a
+ * line break, which would end the table and let the name add words of its own to a report or PR comment.
+ */
+export function esc(s) {
+    return s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "?").replace(/\|/g, "\\|").replace(/`/g, "'");
+}
+/** Text outside a code span, escaped so it can't become a link, a heading, a mention or an image. */
+export function escText(s) {
+    return esc(s).replace(/[\\[\]<>*_#@!~]/g, (c) => `\\${c}`).replace(/\\\\\|/g, "\\|");
 }
 /** Conclusion for the GitHub check run. Secrets and weak crypto fail; quantum-only is neutral. */
 export function checkConclusion(fs, blockOnQuantum = false) {
@@ -95,7 +103,7 @@ export function prComment(fs, opts = {}) {
     const sorted = sortFindings(fs).slice(0, max);
     const where = (f) => {
         const label = `\`${esc(f.file)}:${f.line}\``;
-        return opts.repo && opts.sha ? `[${label}](https://github.com/${opts.repo}/blob/${opts.sha}/${encodeURI(f.file)}#L${f.line})` : label;
+        return opts.repo && opts.sha ? `[${label}](https://github.com/${opts.repo}/blob/${opts.sha}/${f.file.split("/").map(encodeURIComponent).join("/")}#L${f.line})` : label;
     };
     const table = (rows) => [
         "| Where | Issue | Fix |",
@@ -156,13 +164,14 @@ export function migrationPlan(fs) {
     });
     return groups.sort((a, b) => a.priority - b.priority || b.count - a.count);
 }
-export function migrationReportMarkdown(repo, fs, scannedAt, score, coverage) {
+export function migrationReportMarkdown(repo, fs, scannedAt, score, coverage, note) {
     const plan = migrationPlan(fs);
     const c = counts(fs);
     const out = [
-        `# Quantum readiness report: ${repo}`,
+        `# Quantum readiness report: ${escText(repo)}`,
         "",
         ...(score ? [`**${gradeSentence(score)}** How the score works: https://hardkeel.com/learn/quantum-readiness-score/`, ""] : []),
+        ...(note ? [`**${escText(note)}**`, ""] : []),
         `Scanned ${scannedAt}. ${c.quantum} use${c.quantum === 1 ? "" : "s"} of encryption quantum computers will break, ${c.weak} of weak encryption, ${c.exposed} exposed infrastructure setting${c.exposed === 1 ? "" : "s"}, and ${c.secrets} leaked key${c.secrets === 1 ? "" : "s"} or password${c.secrets === 1 ? "" : "s"}.`,
         "",
         "NIST's final transition plan (IR 8547, October 2026) deprecates today's public-key algorithms (RSA, elliptic curve, Diffie-Hellman) after 2030 and disallows them after 2035. Key exchange comes first, because encrypted traffic recorded today can be decrypted once a large quantum computer exists.",
@@ -176,6 +185,6 @@ export function migrationReportMarkdown(repo, fs, scannedAt, score, coverage) {
     });
     if (!plan.length)
         out.push("| | Nothing found | | | | |");
-    out.push("", coverage ?? "This report lists what the scanner found in source code and infrastructure config in the repository. It does not cover compiled dependencies, running services or certificates in use. Hard Keel can assess those separately.");
+    out.push("", coverage ?? "This report lists what the scanner found in source code and infrastructure config in the repository. It does not cover compiled dependencies, running services or certificates in use. quantum-scan image checks container images, and quantum-scan map checks websites, networks and machines.");
     return out.join("\n");
 }
