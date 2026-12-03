@@ -12,6 +12,7 @@ import { scanInfra } from "./infra.ts";
 import { entropy, findSecrets, mask, PROVIDER_RULES, redactSecrets } from "./secrets.ts";
 import { findPqc, type PqcSignal } from "./pqc.ts";
 import { findInventory, type InventoryItem } from "./inventory.ts";
+import { findProtocols, type ProtocolUse } from "./protocols.ts";
 import { communityRulesFor } from "./community.ts";
 import { LOCALE_PATH, inDetectionTable, inProse, isTranslationFile } from "./prose.ts";
 import type { Finding, ScanResult } from "./types.ts";
@@ -485,6 +486,7 @@ export function scanFiles(files: { path: string; content: string; onlyLines?: Se
   const pqc: PqcSignal[] = [];
   const inventory: InventoryItem[] = [];
   const libraries: Library[] = [];
+  const protocols: ProtocolUse[] = [];
   let filesScanned = 0;
   // First the project pass: constants imported from other files, values passed into functions.
   const prepared = new Map<string, ReturnType<typeof prepareLines>>();
@@ -515,6 +517,7 @@ export function scanFiles(files: { path: string; content: string; onlyLines?: Se
       const keep = (i: { line: number }) => !f.onlyLines || f.onlyLines.has(i.line);
       libraries.push(...findLibraries(f.path, f.content).filter(keep));
       inventory.push(...findInventory(f.path, f.content).filter(keep));
+      protocols.push(...findProtocols(f.path, f.content).filter(keep));
       if (!EXAMPLE_FILE.test(f.path) && !DOC_FILE.test(f.path) && !f.content.includes("\u0000") && (f.content.includes("-----BEGIN ") || f.content.includes("x5c"))) {
         inventory.push(...findPem(f.path, f.content.split(/\r?\n/).map((text, i) => ({ no: i + 1, text }))).inventory.filter(keep));
       }
@@ -525,9 +528,9 @@ export function scanFiles(files: { path: string; content: string; onlyLines?: Se
     const isDerived = new Set(derivedAt.map((d) => d.f));
     const at = new Set(findings.filter((f) => f.kind === "crypto" && !isDerived.has(f)).map((f) => `${f.file}:${f.line}:${f.algorithm}`));
     const drop = new Set(derivedAt.filter((d) => d.sources.some((s) => at.has(`${s.file}:${s.line}:${d.f.algorithm}`))).map((d) => d.f));
-    if (drop.size) return { findings: findings.filter((f) => !drop.has(f)), filesScanned, pqc, inventory, libraries };
+    if (drop.size) return { findings: findings.filter((f) => !drop.has(f)), filesScanned, pqc, inventory, libraries, protocols };
   }
-  return { findings, filesScanned, pqc, inventory, libraries };
+  return { findings, filesScanned, pqc, inventory, libraries, protocols };
 }
 
 // Languages the project pass reads.

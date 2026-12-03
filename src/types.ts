@@ -3,6 +3,7 @@
 // Shared types for the Hard Keel quantum-readiness scanner.
 
 import type { InventoryItem } from "./inventory.ts";
+import type { ProtocolUse } from "./protocols.ts";
 import type { PqcSignal } from "./pqc.ts";
 import type { Library } from "./deps.ts";
 
@@ -71,4 +72,5 @@ export interface ScanResult {
   pqc: PqcSignal[]; // post-quantum encryption already in use, for the readiness score
   inventory: InventoryItem[]; // every other algorithm in use (AES, SHA-2, ...), for the CBOM; never scored
   libraries?: Library[]; // encryption libraries named in package manifests, for the CBOM; never scored
+  protocols?: ProtocolUse[]; // every TLS version, TLS suite and SSH algorithm a config turns on, strong or weak; never scored
 }

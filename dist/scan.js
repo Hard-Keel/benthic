@@ -11,6 +11,7 @@ import { scanInfra } from "./infra.js";
 import { entropy, findSecrets, mask, PROVIDER_RULES, redactSecrets } from "./secrets.js";
 import { findPqc } from "./pqc.js";
 import { findInventory } from "./inventory.js";
+import { findProtocols } from "./protocols.js";
 import { communityRulesFor } from "./community.js";
 import { LOCALE_PATH, inDetectionTable, inProse, isTranslationFile } from "./prose.js";
 const MAX_LINE = 2000;
@@ -516,6 +517,7 @@ export function scanFiles(files) {
     const pqc = [];
     const inventory = [];
     const libraries = [];
+    const protocols = [];
     let filesScanned = 0;
     // First the project pass: constants imported from other files, values passed into functions.
     const prepared = new Map();
@@ -551,6 +553,7 @@ export function scanFiles(files) {
             const keep = (i) => !f.onlyLines || f.onlyLines.has(i.line);
             libraries.push(...findLibraries(f.path, f.content).filter(keep));
             inventory.push(...findInventory(f.path, f.content).filter(keep));
+            protocols.push(...findProtocols(f.path, f.content).filter(keep));
             if (!EXAMPLE_FILE.test(f.path) && !DOC_FILE.test(f.path) && !f.content.includes("\u0000") && (f.content.includes("-----BEGIN ") || f.content.includes("x5c"))) {
                 inventory.push(...findPem(f.path, f.content.split(/\r?\n/).map((text, i) => ({ no: i + 1, text }))).inventory.filter(keep));
             }
@@ -562,9 +565,9 @@ export function scanFiles(files) {
         const at = new Set(findings.filter((f) => f.kind === "crypto" && !isDerived.has(f)).map((f) => `${f.file}:${f.line}:${f.algorithm}`));
         const drop = new Set(derivedAt.filter((d) => d.sources.some((s) => at.has(`${s.file}:${s.line}:${d.f.algorithm}`))).map((d) => d.f));
         if (drop.size)
-            return { findings: findings.filter((f) => !drop.has(f)), filesScanned, pqc, inventory, libraries };
+            return { findings: findings.filter((f) => !drop.has(f)), filesScanned, pqc, inventory, libraries, protocols };
     }
-    return { findings, filesScanned, pqc, inventory, libraries };
+    return { findings, filesScanned, pqc, inventory, libraries, protocols };
 }
 // Languages the project pass reads.
 const PROJECT_FILE = /\.(py|pyw|js|mjs|cjs|jsx|ts|mts|cts|tsx|go|java|kt|kts|cs|c|cc|cpp|cxx|h|hh|hpp|m|mm)$/i;

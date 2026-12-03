@@ -9,6 +9,8 @@ import type { PqcSignal } from "./pqc.ts";
 import { classicalBits, SIGNATURE_OIDS } from "./der.ts";
 import { purlOf, type Library } from "./deps.ts";
 import type { Finding, KeyMaterial, Primitive } from "./types.ts";
+import type { ProtocolUse } from "./protocols.ts";
+import { suiteByName } from "./suites.ts";
 
 /** What each kind of finding is used for, as CycloneDX names it. */
 const FUNCTIONS: Partial<Record<Primitive, string[]>> = {
@@ -198,6 +200,78 @@ export interface CbomOptions {
   timestamp?: string;
   /** Post-quantum encryption found in code, for the lattice reliance note. The inventory is used either way. */
   pqc?: PqcSignal[];
+  /** Every TLS version, suite and SSH algorithm in use, strong or weak. */
+  protocols?: ProtocolUse[];
+  /** The working tree had changes not yet committed when it was scanned. */
+  dirty?: boolean;
+}
+
+/**
+ * One protocol component per TLS version in use, with the suites that version can negotiate, and one for
+ * SSH. Skipped when a finding already made a component of the same name.
+ */
+function protocolComponents(protocols: ProtocolUse[], taken: Set<string>): Component[] {
+  const out: Record<string, unknown>[] = [];
+  const tls = protocols.filter((p) => p.protocol === "tls");
+  const versions = [...new Set(tls.filter((p) => p.kind === "tls-version").map((p) => p.name))].sort();
+  const suites = new Map<string, ProtocolUse>();
+  for (const p of tls) if (p.kind === "tls-suite" && !suites.has(p.name)) suites.set(p.name, p);
+  const occurrences = (ps: ProtocolUse[]) => {
+    const seen = new Set<string>();
+    return ps.flatMap((p) => {
+      const k = `${p.file}:${p.line}`;
+      if (seen.has(k)) return [];
+      seen.add(k);
+      return [{ location: p.file, ...(p.line > 0 ? { line: p.line } : {}) }];
+    });
+  };
+  for (const name of versions) {
+    const ref = `protocol:${slug(name)}`;
+    if (taken.has(ref)) continue;
+    taken.add(ref);
+    const version = name.replace(/^TLS /, "");
+    // A suite can be negotiated at the versions that know it: TLS 1.3 has its own five, TLS 1.0 and 1.1 lack the SHA-2 and AEAD ones.
+    const fits = [...suites.values()].filter((s) => {
+      const min = suiteByName(s.name)?.min;
+      return version === "1.3" ? min === "1.3" : version === "1.2" ? min !== "1.3" : min === "1.0";
+    });
+    const v = tls.find((p) => p.name === name)!;
+    out.push({
+      type: "cryptographic-asset",
+      "bom-ref": ref,
+      name,
+      cryptoProperties: {
+        assetType: "protocol",
+        protocolProperties: {
+          type: "tls",
+          version,
+          ...(fits.length ? { cipherSuites: fits.map((s) => ({ name: s.name, ...(s.code ? { identifiers: [`0x${s.code.slice(2, 4)}`, `0x${s.code.slice(4, 6)}`] } : {}) })) } : {}),
+        },
+      },
+      properties: [
+        { name: "hardkeel:strength", value: v.strength },
+        { name: "hardkeel:seen", value: [...new Set(tls.filter((p) => p.name === name).map((p) => p.seen))].join(", ") },
+      ],
+      evidence: { occurrences: occurrences(tls.filter((p) => p.name === name)) },
+    });
+  }
+  const ssh = protocols.filter((p) => p.protocol === "ssh");
+  if (ssh.length && !taken.has("protocol:ssh")) {
+    taken.add("protocol:ssh");
+    const list = (k: string) => [...new Set(ssh.filter((p) => p.kind === k).map((p) => p.name))].join(", ");
+    out.push({
+      type: "cryptographic-asset",
+      "bom-ref": "protocol:ssh",
+      name: "SSH",
+      cryptoProperties: { assetType: "protocol", protocolProperties: { type: "ssh" } },
+      properties: [
+        ...(["ssh-kex", "ssh-cipher", "ssh-mac", "ssh-hostkey"] as const).filter((k) => list(k)).map((k) => ({ name: `hardkeel:${k}`, value: list(k) })),
+        { name: "hardkeel:weak", value: [...new Set(ssh.filter((p) => p.strength === "weak").map((p) => p.name))].join(", ") || "none" },
+      ],
+      evidence: { occurrences: occurrences(ssh) },
+    });
+  }
+  return out as unknown as Component[];
 }
 
 /**
@@ -325,6 +399,8 @@ export function buildCbom(findings: Finding[], opts: CbomOptions, inventory: Inv
     } as unknown as (typeof components)[number]);
   }
 
+  components.push(...(protocolComponents(opts.protocols ?? [], taken) as unknown as typeof components));
+
   // How much of the post-quantum encryption rests on lattice math alone, with agility advice. Never a grade.
   const reliance = pqcReliance(opts.pqc ?? [], inventory);
   const relianceProps = reliance.places
@@ -348,7 +424,7 @@ export function buildCbom(findings: Finding[], opts: CbomOptions, inventory: Inv
       timestamp: opts.timestamp ?? new Date().toISOString(),
       tools: { components: [{ type: "application", publisher: "Hard Keel", supplier: { name: "Hard Keel", url: ["https://hardkeel.com"] }, name: "Hard Keel Quantum Scan", version: opts.toolVersion }] },
       component: { type: "application", "bom-ref": "subject", name, ...(opts.ref ? { version: opts.ref } : {}) },
-      ...(relianceProps.length ? { properties: relianceProps } : {}),
+      ...(relianceProps.length || opts.dirty !== undefined ? { properties: [...relianceProps, ...(opts.dirty !== undefined ? [{ name: "hardkeel:uncommittedChanges", value: String(opts.dirty) }] : [])] } : {}),
     },
     components,
     // What was checked uses every algorithm listed.

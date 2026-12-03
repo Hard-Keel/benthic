@@ -389,31 +389,35 @@ export function serverHelloSuite(buf: Buffer): number | null | undefined {
 
 export type CipherProbeFn = (host: string, port: number, suites: number[], servername?: string) => Promise<boolean>;
 
-/** Whether the server accepts one of these TLS 1.2 cipher suites. */
-export const acceptsSuites: CipherProbeFn = (host, port, suites, servername) =>
-  new Promise((resolveP) => {
+/** The TLS 1.2 cipher suite the server picks from these, or null when it refuses them all. */
+export function pickSuite(host: string, port: number, suites: number[], servername?: string): Promise<number | null> {
+  return new Promise((resolveP) => {
     let buf = Buffer.alloc(0);
     let done = false;
     const sock = netConnect({ host, port });
-    const finish = (v: boolean) => {
+    const finish = (v: number | null) => {
       if (done) return;
       done = true;
       sock.destroy();
       resolveP(v);
     };
-    sock.setTimeout(TIMEOUT_MS, () => finish(false));
-    sock.on("error", () => finish(false));
-    sock.on("close", () => finish(false));
+    sock.setTimeout(TIMEOUT_MS, () => finish(null));
+    sock.on("error", () => finish(null));
+    sock.on("close", () => finish(null));
     sock.on("connect", () => sock.write(clientHello(servername ?? host, suites)));
     sock.on("data", (d: Buffer) => {
       buf = Buffer.concat([buf, d]);
       const suite = serverHelloSuite(buf);
       if (suite === undefined && buf.length < 16384) return;
-      finish(typeof suite === "number" && suites.includes(suite));
+      finish(typeof suite === "number" && suites.includes(suite) ? suite : null);
     });
   });
+}
 
-const GAP_MS = 250;
+/** Whether the server accepts one of these TLS 1.2 cipher suites. */
+export const acceptsSuites: CipherProbeFn = async (host, port, suites, servername) => (await pickSuite(host, port, suites, servername)) !== null;
+
+export const GAP_MS = 250;
 /** Hybrid ML-KEM groups offered in the one probe handshake. Either answer counts. */
 export const HYBRID_GROUPS = "X25519MLKEM768:SecP256r1MLKEM768";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

@@ -9,6 +9,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { walkFolder } from "./walk.js";
 import { buildCbom } from "./cbom.js";
+import { evidenceCommand } from "./evidence-cli.js";
+import { gitState } from "./evidence.js";
 import { migrationReportMarkdown, prSummaryLine, shortLabel, sortFindings } from "./report.js";
 import { buildSarif } from "./sarif.js";
 import { scanFiles } from "./scan.js";
@@ -71,6 +73,11 @@ Usage:
   quantum-scan diff <before> <after> Compare two encryption inventories (CycloneDX CBOMs):
                                     what was added, removed or changed (--format json,
                                     --fail-on added,removed,changed,new-risk)
+  quantum-scan evidence [folder]    Cryptographic inventory for a compliance review (PCI DSS
+                                    12.3.3): every protocol, cipher suite and algorithm in use,
+                                    by system, with purpose, viability, a review record and
+                                    hashes. --scope <file> names systems and hosts to check
+                                    live; quantum-scan evidence --help for the rest
   quantum-scan config <setting>     Sharing, offline mode, industry and size
 
 Options:
@@ -369,21 +376,30 @@ export function scanCommand(argv, image) {
     const badgePath = str("badge");
     if (badgePath)
         writeFileSync(badgePath, badgeSvg(score) + "\n");
+    // The commit scanned and whether it had uncommitted changes, so the inventory can be traced and run again.
+    let gitCache;
+    const git = () => {
+        if (!gitCache) {
+            const g = gitState(dir);
+            gitCache = g.commit ? { ref: g.commit, dirty: g.uncommittedChanges } : {};
+        }
+        return gitCache;
+    };
     const cbomPath = str("cbom");
     if (cbomPath)
-        writeFileSync(cbomPath, JSON.stringify(buildCbom(findings, { repo, toolVersion: VERSION, pqc }, scanned.inventory, scanned.libraries), null, 2) + "\n");
+        writeFileSync(cbomPath, JSON.stringify(buildCbom(findings, { repo, toolVersion: VERSION, pqc, protocols: scanned.protocols, ...(image ? {} : git()) }, scanned.inventory, scanned.libraries), null, 2) + "\n");
     const reportPath = str("report");
     if (reportPath)
         writeFileSync(reportPath, migrationReportMarkdown(repo, findings, new Date().toISOString().slice(0, 10), score, undefined, suppressed ? suppressedLine(suppressed) : undefined) + "\n");
     let body;
     if (format === "json")
-        body = JSON.stringify({ tool: "hard-keel-quantum-scan", version: VERSION, filesScanned, score, findings, inventory: scanned.inventory, libraries: scanned.libraries ?? [], ...pqcRelianceField(pqcReliance(pqc, scanned.inventory)), ...(diff ? { baseline: diff } : {}), ...(profile ? { profile } : {}), ...(policyResult ? { policy: policyResult } : {}), ...(image ? { image: image.summary } : {}), ...(suppressed ? { suppressed } : {}) }, null, 2);
+        body = JSON.stringify({ tool: "hard-keel-quantum-scan", version: VERSION, filesScanned, score, findings, inventory: scanned.inventory, protocols: scanned.protocols ?? [], libraries: scanned.libraries ?? [], ...pqcRelianceField(pqcReliance(pqc, scanned.inventory)), ...(diff ? { baseline: diff } : {}), ...(profile ? { profile } : {}), ...(policyResult ? { policy: policyResult } : {}), ...(image ? { image: image.summary } : {}), ...(suppressed ? { suppressed } : {}) }, null, 2);
     else if (format === "sarif")
         body = JSON.stringify(buildSarif(findings, VERSION, { uriPrefix: image ? "" : repoPrefix(dir), policy: policyResult?.violations, suppressed }), null, 2);
     else if (format === "sonar")
         body = JSON.stringify(buildSonar(findings, { pathPrefix: image ? "" : repoPrefix(dir), policy: policyResult?.violations }), null, 2);
     else if (format === "cyclonedx" || format === "cbom")
-        body = JSON.stringify(buildCbom(findings, { repo, toolVersion: VERSION, pqc }, scanned.inventory, scanned.libraries), null, 2);
+        body = JSON.stringify(buildCbom(findings, { repo, toolVersion: VERSION, pqc, protocols: scanned.protocols, ...(image ? {} : git()) }, scanned.inventory, scanned.libraries), null, 2);
     else
         body = (image ? `${imageText(image.summary)}\n\n` : "") + textReport(findings, filesScanned, opts.quiet === true, score, scanned.inventory, scanned.libraries, pqc, suppressed) + (profile ? `\n\n${profileText(profile)}` : "") + (policyResult ? `\n\n${policyText(policyResult)}` : "") + (diff ? `\n\n${baselineText(diff)}` : "");
     const outPath = str("output");
@@ -745,6 +761,8 @@ export async function run(argv, deps = {}) {
         return tlsCommand(rest, deps.handshake, deps.ssh);
     if (cmd === "diff")
         return diffCommand(rest);
+    if (cmd === "evidence")
+        return evidenceCommand(rest, VERSION, { hs: deps.handshake, ssh: deps.ssh, pick: deps.pick });
     const offline = argv.includes("--offline");
     const sharing = sharingState(s, { offline });
     if (cmd === "cloud") {

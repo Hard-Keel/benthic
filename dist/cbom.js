@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { pqcReliance } from "./agility.js";
 import { classicalBits, SIGNATURE_OIDS } from "./der.js";
 import { purlOf } from "./deps.js";
+import { suiteByName } from "./suites.js";
 /** What each kind of finding is used for, as CycloneDX names it. */
 const FUNCTIONS = {
     "key-agreement": ["keygen", "keyderive"],
@@ -189,6 +190,77 @@ function materialComponents(findings, algRef, existing) {
     return out;
 }
 /**
+ * One protocol component per TLS version in use, with the suites that version can negotiate, and one for
+ * SSH. Skipped when a finding already made a component of the same name.
+ */
+function protocolComponents(protocols, taken) {
+    const out = [];
+    const tls = protocols.filter((p) => p.protocol === "tls");
+    const versions = [...new Set(tls.filter((p) => p.kind === "tls-version").map((p) => p.name))].sort();
+    const suites = new Map();
+    for (const p of tls)
+        if (p.kind === "tls-suite" && !suites.has(p.name))
+            suites.set(p.name, p);
+    const occurrences = (ps) => {
+        const seen = new Set();
+        return ps.flatMap((p) => {
+            const k = `${p.file}:${p.line}`;
+            if (seen.has(k))
+                return [];
+            seen.add(k);
+            return [{ location: p.file, ...(p.line > 0 ? { line: p.line } : {}) }];
+        });
+    };
+    for (const name of versions) {
+        const ref = `protocol:${slug(name)}`;
+        if (taken.has(ref))
+            continue;
+        taken.add(ref);
+        const version = name.replace(/^TLS /, "");
+        // A suite can be negotiated at the versions that know it: TLS 1.3 has its own five, TLS 1.0 and 1.1 lack the SHA-2 and AEAD ones.
+        const fits = [...suites.values()].filter((s) => {
+            const min = suiteByName(s.name)?.min;
+            return version === "1.3" ? min === "1.3" : version === "1.2" ? min !== "1.3" : min === "1.0";
+        });
+        const v = tls.find((p) => p.name === name);
+        out.push({
+            type: "cryptographic-asset",
+            "bom-ref": ref,
+            name,
+            cryptoProperties: {
+                assetType: "protocol",
+                protocolProperties: {
+                    type: "tls",
+                    version,
+                    ...(fits.length ? { cipherSuites: fits.map((s) => ({ name: s.name, ...(s.code ? { identifiers: [`0x${s.code.slice(2, 4)}`, `0x${s.code.slice(4, 6)}`] } : {}) })) } : {}),
+                },
+            },
+            properties: [
+                { name: "hardkeel:strength", value: v.strength },
+                { name: "hardkeel:seen", value: [...new Set(tls.filter((p) => p.name === name).map((p) => p.seen))].join(", ") },
+            ],
+            evidence: { occurrences: occurrences(tls.filter((p) => p.name === name)) },
+        });
+    }
+    const ssh = protocols.filter((p) => p.protocol === "ssh");
+    if (ssh.length && !taken.has("protocol:ssh")) {
+        taken.add("protocol:ssh");
+        const list = (k) => [...new Set(ssh.filter((p) => p.kind === k).map((p) => p.name))].join(", ");
+        out.push({
+            type: "cryptographic-asset",
+            "bom-ref": "protocol:ssh",
+            name: "SSH",
+            cryptoProperties: { assetType: "protocol", protocolProperties: { type: "ssh" } },
+            properties: [
+                ...["ssh-kex", "ssh-cipher", "ssh-mac", "ssh-hostkey"].filter((k) => list(k)).map((k) => ({ name: `hardkeel:${k}`, value: list(k) })),
+                { name: "hardkeel:weak", value: [...new Set(ssh.filter((p) => p.strength === "weak").map((p) => p.name))].join(", ") || "none" },
+            ],
+            evidence: { occurrences: occurrences(ssh) },
+        });
+    }
+    return out;
+}
+/**
  * Parameters an algorithm's name already fixes, for entries where the code didn't spell out a key size
  * or curve: Ed25519 is always on edwards25519, SHA-1 always has a 160-bit digest, ML-KEM-768 is its own
  * parameter set. Nothing is guessed: RSA, ECDSA and AES without a size stay without one.
@@ -314,6 +386,7 @@ export function buildCbom(findings, opts, inventory = [], libraries = []) {
             evidence: { occurrences: ls.map((l) => ({ location: l.file, ...(l.line > 0 ? { line: l.line } : {}) })) },
         });
     }
+    components.push(...protocolComponents(opts.protocols ?? [], taken));
     // How much of the post-quantum encryption rests on lattice math alone, with agility advice. Never a grade.
     const reliance = pqcReliance(opts.pqc ?? [], inventory);
     const relianceProps = reliance.places
@@ -336,7 +409,7 @@ export function buildCbom(findings, opts, inventory = [], libraries = []) {
             timestamp: opts.timestamp ?? new Date().toISOString(),
             tools: { components: [{ type: "application", publisher: "Hard Keel", supplier: { name: "Hard Keel", url: ["https://hardkeel.com"] }, name: "Hard Keel Quantum Scan", version: opts.toolVersion }] },
             component: { type: "application", "bom-ref": "subject", name, ...(opts.ref ? { version: opts.ref } : {}) },
-            ...(relianceProps.length ? { properties: relianceProps } : {}),
+            ...(relianceProps.length || opts.dirty !== undefined ? { properties: [...relianceProps, ...(opts.dirty !== undefined ? [{ name: "hardkeel:uncommittedChanges", value: String(opts.dirty) }] : [])] } : {}),
         },
         components,
         // What was checked uses every algorithm listed.

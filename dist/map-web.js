@@ -353,31 +353,35 @@ export function serverHelloSuite(buf) {
         return undefined;
     return buf.readUInt16BE(at);
 }
-/** Whether the server accepts one of these TLS 1.2 cipher suites. */
-export const acceptsSuites = (host, port, suites, servername) => new Promise((resolveP) => {
-    let buf = Buffer.alloc(0);
-    let done = false;
-    const sock = netConnect({ host, port });
-    const finish = (v) => {
-        if (done)
-            return;
-        done = true;
-        sock.destroy();
-        resolveP(v);
-    };
-    sock.setTimeout(TIMEOUT_MS, () => finish(false));
-    sock.on("error", () => finish(false));
-    sock.on("close", () => finish(false));
-    sock.on("connect", () => sock.write(clientHello(servername ?? host, suites)));
-    sock.on("data", (d) => {
-        buf = Buffer.concat([buf, d]);
-        const suite = serverHelloSuite(buf);
-        if (suite === undefined && buf.length < 16384)
-            return;
-        finish(typeof suite === "number" && suites.includes(suite));
+/** The TLS 1.2 cipher suite the server picks from these, or null when it refuses them all. */
+export function pickSuite(host, port, suites, servername) {
+    return new Promise((resolveP) => {
+        let buf = Buffer.alloc(0);
+        let done = false;
+        const sock = netConnect({ host, port });
+        const finish = (v) => {
+            if (done)
+                return;
+            done = true;
+            sock.destroy();
+            resolveP(v);
+        };
+        sock.setTimeout(TIMEOUT_MS, () => finish(null));
+        sock.on("error", () => finish(null));
+        sock.on("close", () => finish(null));
+        sock.on("connect", () => sock.write(clientHello(servername ?? host, suites)));
+        sock.on("data", (d) => {
+            buf = Buffer.concat([buf, d]);
+            const suite = serverHelloSuite(buf);
+            if (suite === undefined && buf.length < 16384)
+                return;
+            finish(typeof suite === "number" && suites.includes(suite) ? suite : null);
+        });
     });
-});
-const GAP_MS = 250;
+}
+/** Whether the server accepts one of these TLS 1.2 cipher suites. */
+export const acceptsSuites = async (host, port, suites, servername) => (await pickSuite(host, port, suites, servername)) !== null;
+export const GAP_MS = 250;
 /** Hybrid ML-KEM groups offered in the one probe handshake. Either answer counts. */
 export const HYBRID_GROUPS = "X25519MLKEM768:SecP256r1MLKEM768";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

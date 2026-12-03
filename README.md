@@ -307,6 +307,22 @@ fail: true                      # same as --fail-on policy
 
 Each break of the policy is listed with its file and line. An exception past its `expires` date stops counting and is reported, and so is an exception that no longer matches anything. A policy changes severities in the report, SARIF, SonarQube and JSON output, but never the grade, which is the same for everyone. A mistake in the file stops the run with exit code 2 and the line it's on.
 
+## Evidence for a compliance review
+
+```
+quantum-scan evidence . --scope scope.yml --out crypto-inventory
+```
+
+Writes a cryptographic inventory for a review such as PCI DSS 12.3.3: every protocol version, cipher suite and encryption method in use, the strong ones too, not only the problems. Each row has its system, whether that system handles cardholder data, a purpose, where it was seen (file and line, live host or cloud account), and how it holds up today and against a quantum computer, with the source for that rating (NIST SP 800-52r2, RFC 8996 and the like). There's no grade.
+
+- **Cipher suites are expanded.** An OpenSSL cipher string like `HIGH:!aNULL:!MD5` is turned into the suites it actually enables, and so is a named cloud policy, like `ELBSecurityPolicy-TLS13-1-2-2021-06` or `AppGwSslPolicy20220101`. Settings are read from nginx, Apache, HAProxy, sshd and ssh config, Terraform and CloudFormation, Kubernetes ingress annotations, and Node, Go, Java and Python code.
+- **Live checks.** For each host the scope names, it makes read-only handshakes, one at a time, to list every TLS version and suite the server accepts and its certificate's issuer and expiry. An `ssh://` host, or port 22, lists every SSH algorithm offered. `--no-live` skips them. A saved `quantum-scan cloud --format json` result can be added with `--cloud`.
+- **The scope is yours.** `--scope` names which folders, hosts and cloud accounts make up each system. It's never read from the scanned folder by itself, and `.quantum-scan-ignore` isn't read either, so nothing in the code can quietly hide a finding. What's found outside the scope goes in an appendix, not the inventory.
+- **Ready for review.** The pack has a review record (reviewer, role, date, a decision for each weak or legacy item, next review due and a signature line), a plan for when an algorithm breaks, a table of how it lines up with 12.3.3 and notes on 4.2.1, 4.2.1.1 and 3.6/3.7. Pass last year's `crypto-inventory.json` with `--baseline` to list what changed. Leaked keys go in their own appendix, masked.
+- **Proof of what was scanned.** The commit, whether it had uncommitted changes, the rules version and date, the hash of the scope file, and a `manifest.sha256` of the three files written.
+
+It writes `crypto-inventory.md`, `.csv` and `.json`. `--fail-on weak` exits with 1 when anything in scope is rated weak. Nothing is sent to Hard Keel. The pack is input to your own review; it is not an assessment by a QSA or a Report on Compliance. Run `quantum-scan evidence --help` for a scope file example.
+
 ## Comparing two inventories
 
 ```
@@ -358,7 +374,7 @@ Results drop into the security tools you already use.
 **CycloneDX 1.6 CBOM** (`--cbom <file>`, or `--format cyclonedx` to print it) for Dependency-Track and other CycloneDX tools.
 
 - Every encryption method in use is a cryptographic asset, not only the ones to fix, with its primitive, key size or parameter set, what it's used for, its object identifier where one applies, its NIST quantum security level (0 means no protection against a quantum attacker), and every file and line or host where it was seen.
-- TLS and SSH findings are protocol assets of the right type. Certificate problems, like an expired certificate, are findings, not encryption methods, so they stay out of the inventory.
+- Every TLS version in use is a protocol asset with the cipher suites it allows, by name and code, and SSH is one asset with its key exchange, cipher, MAC and host key algorithms. TLS and SSH findings are protocol assets of the right type. Certificate problems, like an expired certificate, are findings, not encryption methods, so they stay out of the inventory.
 - Certificates and public keys found in files or on websites are their own assets, with subject, issuer, validity dates, signature algorithm and key, linked to the algorithm they use. Curves and classical security levels are listed too.
 - Post-quantum encryption already in use (ML-KEM, ML-DSA, SLH-DSA and hybrids) is marked `quantum-safe`, so the inventory shows progress as well as problems.
 
