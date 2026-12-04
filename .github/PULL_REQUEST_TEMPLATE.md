@@ -1,12 +1,8 @@
-## What this changes
+<!--
+Thanks for your interest. Hard Keel doesn't accept pull requests from outside the team, so this one will be closed.
+Please open an issue instead, with the problem you found or the change you'd like to see:
+https://github.com/Hard-Keel/quantum-scan-cli/issues/new/choose
+See CONTRIBUTING.md for details.
 
-## For a new or changed detection rule
-
-- [ ] `node scripts/build-rules.mjs` and `npm test` pass
-- [ ] Link to the API's documentation:
-- [ ] A real-world line the rule finds (from a public project, with a link if you can):
-- [ ] `noMatch` includes the safe look-alike
-
-## Sign-off
-
-- [ ] Every commit is signed off (`git commit -s`) under the Developer Certificate of Origin
+Hard Keel team: replace this comment with what the change does.
+-->

@@ -402,9 +402,9 @@ SARIF and CycloneDX output are checked against the official SARIF 2.1.0 and Cycl
 
 The migration report goes to the job summary. The scan runs once and the step fails with the scanner's own exit code. For pull requests from forks, set `repo-config: false` so the ignore file and policy in the change aren't used, and `ignore-file:` to point at a trusted one. Code scanning results need a public repository or GitHub Advanced Security, and the job needs `security-events: write`. A complete workflow, with a weekly scan and the encryption inventory saved as an artifact, is in [docs/examples/code-scanning.yml](docs/examples/code-scanning.yml). Nothing is sent from a pipeline unless you set `QUANTUM_SCAN_SHARING: on` in the job's `env`.
 
-## Contributing rules
+## Contributing
 
-Detection rules for new languages and libraries are plain JSON files in [`rules/community/`](rules/community), each with examples it must and must not match. See [rules/README.md](rules/README.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
+Bug reports, false positives, rule requests and ideas are welcome as [issues](https://github.com/Hard-Keel/quantum-scan-cli/issues/new/choose). Hard Keel writes every line of the scanner, so pull requests from outside the team aren't accepted. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## On every pull request
 

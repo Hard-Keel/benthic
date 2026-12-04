@@ -1,35 +1,20 @@
 # Contributing
 
-Thank you for helping. The most useful contributions are **new detection rules**, **false-positive reports** and **fixes to either**.
+Thanks for your interest in Quantum Scan. Bug reports and ideas are welcome. Code contributions aren't: Hard Keel doesn't accept pull requests from outside the team.
 
-## Add a detection rule
+## What helps
 
-1. Read [rules/README.md](rules/README.md).
-2. Add `rules/community/<id>.json`.
-3. Run `node scripts/build-rules.mjs` and `npm test`.
-4. Open a pull request. The template asks for a link to the API's documentation and a real-world line the rule finds.
+- **Bugs.** Open an issue with the command you ran, what you expected and what happened. Remove any real key or password first.
+- **False positives.** Use the "False positive" issue template. Include the line, the file type and why it isn't a problem.
+- **Missed encryption.** Use the "Detection rule request" template with a line of code the scanner should find and a link to the API's documentation. We'll write the rule.
+- **Ideas.** Open an issue and tell us what would make the scanner more useful to you.
 
-## Report a false positive
+## Pull requests
 
-Open an issue with the "False positive" template. Include the line (with any real secret removed), the file type, and why it is not a problem. A false positive usually becomes a `noMatch` example and a tighter pattern.
+Hard Keel writes and maintains every line of the scanner, so we can stand behind what it does and how it's licensed. Pull requests from outside the team are closed with thanks. If you've found a fix, describe the problem in an issue and we'll take it from there.
 
-## Sign your commits off
-
-Contributions are accepted under the Apache 2.0 license, which lets Hard Keel include them in releases under the project's [PolyForm Shield License](LICENSE). Add a sign-off line to each commit (`git commit -s`) to confirm you wrote it, or have the right to submit it, under the [Developer Certificate of Origin](https://developercertificate.org/).
-
-## Source file headers
-
-Every source file starts with these two lines, after a `#!` line if it has one. Add them to any new file:
-
-```
-// SPDX-License-Identifier: PolyForm-Shield-1.0.0
-// Copyright 2026 Hard Keel (https://hardkeel.com)
-```
+The source is published so you can read, build and audit every line. It's source available under the [PolyForm Shield License](LICENSE); see the [License](README.md#license) section of the README for what that allows.
 
 ## Security problems
 
 Never open a public issue for a security problem in the scanner. Email security@hardkeel.com instead.
-
-## What gets merged
-
-A maintainer checks that the rule finds what it says, that it doesn't fire on ordinary code (we run it over a set of popular open-source projects), and that the pattern is quick. Changes to the readiness score's weights or grades are not taken as pull requests: the method is versioned and changes through a published new version.

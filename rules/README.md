@@ -2,6 +2,8 @@
 
 Each file in `community/` is one rule: a pattern that finds one kind of encryption in one kind of source file. Rules are plain JSON, so you can add one without writing TypeScript.
 
+Hard Keel writes these rules and doesn't take pull requests for them. To ask for one, open a [Detection rule request](https://github.com/Hard-Keel/quantum-scan-cli/issues/new?template=new-rule.yml) issue with a line of code the scanner should find.
+
 ## A rule
 
 ```json

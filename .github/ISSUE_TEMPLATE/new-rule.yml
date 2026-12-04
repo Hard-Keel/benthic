@@ -22,9 +22,3 @@ body:
       label: Link to the API's documentation
     validations:
       required: true
-  - type: checkboxes
-    id: pr
-    attributes:
-      label: Contributing
-      options:
-        - label: I'd like to write this rule myself (see rules/README.md)
