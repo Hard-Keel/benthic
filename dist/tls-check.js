@@ -6,7 +6,7 @@
 // For SSH (ssh://host, or port 22): the settings the server announces before any login, read from
 // one connection that sends only a client banner.
 // Nothing else is probed (no old TLS versions, no cipher sweeps): the full checks stay in
-// `quantum-scan map`, which needs proof that the domain is yours.
+// `benthic map`, which needs proof that the domain is yours.
 import { canTestHybrid, handshake, HYBRID_GROUPS, parseTarget, sshFindings, sshKexInit } from "./map-web.js";
 import { toFinding } from "./map-rank.js";
 import { materialFindings, parseCertificate } from "./der.js";

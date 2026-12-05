@@ -1,7 +1,7 @@
-# Hard Keel Quantum Scan in GitHub code scanning.
-# Copy to .github/workflows/quantum-scan.yml. Findings show up under Security > Code scanning,
+# Hard Keel Benthic in GitHub code scanning.
+# Copy to .github/workflows/benthic.yml. Findings show up under Security > Code scanning,
 # and on pull requests next to the lines that changed.
-name: Quantum Scan
+name: Benthic
 
 on:
   push:
@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: Hard-Keel/quantum-scan-cli@v0
+      - uses: Hard-Keel/benthic@v1
         id: scan
         with:
           fail-on: secret,weak-now,exposed

@@ -42,7 +42,7 @@ test("ct: one request to crt.sh, plain user agent, nothing personal", async () =
   assert.equal(seen.length, 1);
   assert.equal(new URL(seen[0].url).host, "crt.sh");
   assert.deepEqual(Object.keys(seen[0].headers).sort(), ["accept", "user-agent"]);
-  assert.equal(seen[0].headers["user-agent"], "hardkeel-quantum-scan/9.9.9");
+  assert.equal(seen[0].headers["user-agent"], "hardkeel-benthic/9.9.9");
   assert.ok(!("error" in r));
   if (!("error" in r)) assert.deepEqual(r.current, ["example.com", "api.example.com"]); // the domain itself is always listed
 });

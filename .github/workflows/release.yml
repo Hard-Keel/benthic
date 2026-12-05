@@ -1,4 +1,4 @@
-# Publishes @hardkeel/quantum-scan to npm when a version tag (v1.2.3) is pushed, signs what it
+# Publishes @hardkeel/benthic to npm when a version tag (v1.2.3) is pushed, signs what it
 # built, and attaches the signed files to the GitHub release for that tag.
 #
 # Nothing here costs money or holds a long-lived secret:
@@ -8,8 +8,8 @@
 #   (keyless: a short-lived certificate tied to this workflow run, logged in a public
 #   transparency log). Check them with `gh attestation verify`; see docs/VERIFYING.md.
 #
-# One-time setup on npmjs.com: package settings, Trusted Publisher, GitHub Actions,
-# organization Hard-Keel, repository quantum-scan-cli, workflow release.yml, environment npm.
+# One-time setup on npmjs.com (after the first version exists): package settings, Trusted Publisher, GitHub Actions,
+# organization Hard-Keel, repository benthic, workflow release.yml, environment npm.
 name: release
 on:
   push:
@@ -41,7 +41,7 @@ jobs:
         run: |
           v="$(node -p 'require("./package.json").version')"
           if [ "v$v" != "$GITHUB_REF_NAME" ]; then echo "Tag $GITHUB_REF_NAME doesn't match package.json version $v"; exit 1; fi
-          if npm view "@hardkeel/quantum-scan@$v" version >/dev/null 2>&1; then echo "$v is already on npm"; exit 1; fi
+          if npm view "@hardkeel/benthic@$v" version >/dev/null 2>&1; then echo "$v is already on npm"; exit 1; fi
       - run: npm install --no-audit --no-fund
       - run: npm run typecheck
       - run: npm test
@@ -81,8 +81,13 @@ jobs:
           for f in release/*.tgz release/sbom.cdx.json dist/cli.js; do
             gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
           done
-      # Publish the exact file that was signed.
+      # Publish the exact file that was signed. npm uses trusted publishing when it's set up for the
+      # package. A brand-new package name can't have it until the first version exists, so for that
+      # one release a short-lived npm token saved as the npm environment's NPM_TOKEN secret is used
+      # instead; delete the secret once trusted publishing is on.
       - run: npm publish ./release/*.tgz --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
       - name: Attach the signed files to the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -93,3 +98,16 @@ jobs:
           files=(release/*.tgz release/sbom.cdx.json release/SHA256SUMS)
           if [ -f release/SHA256SUMS.ots ]; then files+=(release/SHA256SUMS.ots); fi
           gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
+      # Point the major tag (v1 for v1.2.3) at this release, so `uses: Hard-Keel/benthic@v1`
+      # gets the newest 1.x Action. A tag made with this token doesn't start another workflow.
+      - name: Move the major version tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          major="${GITHUB_REF_NAME%%.*}"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$major" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$major" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$major" -f sha="$GITHUB_SHA" >/dev/null
+          fi
+          echo "$major now points at $GITHUB_REF_NAME"

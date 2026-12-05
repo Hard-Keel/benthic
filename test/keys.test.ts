@@ -273,7 +273,7 @@ test("baseline: more than the earlier CBOM is an increase; fewer is shown as pro
   assert.deepEqual(d.down, [{ name: "MD5", before: 1, after: 0 }]);
   // The --format json report works as a baseline too.
   assert.equal(readBaseline(JSON.stringify({ findings: before.findings })).get("RSA-2048")?.count, 1);
-  assert.throws(() => readBaseline("{}"), /isn't a Quantum Scan/);
+  assert.throws(() => readBaseline("{}"), /isn't a Benthic/);
 });
 
 test("files: UTF-16 text is read, and committed CBOM and SARIF reports aren't scanned", () => {

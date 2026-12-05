@@ -1,6 +1,6 @@
 {
-  "name": "@hardkeel/quantum-scan",
-  "version": "0.8.0",
+  "name": "@hardkeel/benthic",
+  "version": "1.0.0",
   "description": "Post-quantum readiness scanner: finds encryption quantum computers will break (RSA, ECC, DH), weak encryption, exposed infrastructure settings and leaked keys in code, config, websites, networks, servers and AWS, Azure and Google Cloud accounts. Writes a CycloneDX CBOM, SARIF and a NIST migration plan.",
   "license": "PolyForm-Shield-1.0.0",
   "author": "Hard Keel (https://hardkeel.com)",
@@ -39,6 +39,7 @@
   ],
   "type": "module",
   "bin": {
+    "benthic": "dist/cli.js",
     "quantum-scan": "dist/cli.js"
   },
   "files": [
@@ -62,10 +63,10 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Hard-Keel/quantum-scan-cli.git"
+    "url": "git+https://github.com/Hard-Keel/benthic.git"
   },
   "bugs": {
-    "url": "https://github.com/Hard-Keel/quantum-scan-cli/issues"
+    "url": "https://github.com/Hard-Keel/benthic/issues"
   },
   "devDependencies": {
     "@types/node": "22.20.5",

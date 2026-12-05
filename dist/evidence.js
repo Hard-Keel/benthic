@@ -209,11 +209,11 @@ function findingRow(f, at, seen = "code") {
         source: weak ? SP800_131 : IR8547,
     };
 }
-/** Rows from a saved "quantum-scan cloud --format json" result. Named TLS policies are expanded to their suites. */
+/** Rows from a saved "benthic cloud --format json" result. Named TLS policies are expanded to their suites. */
 export function cloudRows(json, place) {
     const o = (json ?? {});
     if (!Array.isArray(o.findings) && !Array.isArray(o.inventory))
-        throw new ScopeError('The cloud file isn\'t a "quantum-scan cloud --format json" result.');
+        throw new ScopeError('The cloud file isn\'t a "benthic cloud --format json" result.');
     const rows = [];
     for (const f of [...(o.findings ?? []), ...(o.strengths ?? []).map((s) => ({ ...s, risk: "ok" }))]) {
         const target = String(f.target ?? "cloud");
@@ -322,7 +322,7 @@ export function buildEvidence(input) {
     for (const c of input.live.certs)
         certificates.push({ system: place.host(c.host).system, subject: c.subject, issuer: c.issuer, expires: c.notAfter, key: c.key, where: c.host, seen: "live" });
     const pack = {
-        tool: "hard-keel-quantum-scan",
+        tool: "hard-keel-benthic",
         kind: "crypto-inventory",
         version: input.provenance.version,
         title: input.title,
@@ -372,7 +372,7 @@ export function evidenceMarkdown(pack) {
     const date = p.createdAt.slice(0, 10);
     const L = [];
     L.push(`# Cryptographic inventory: ${cell(pack.title)}`, "");
-    L.push(`Prepared ${date} with Hard Keel Quantum Scan ${p.version}. Rules last checked against current guidance on ${p.rulesUpdated}.`, "");
+    L.push(`Prepared ${date} with Hard Keel Benthic ${p.version}. Rules last checked against current guidance on ${p.rulesUpdated}.`, "");
     L.push(`**${DISCLAIMER}**`, "");
     L.push("## Summary", "");
     const chd = pack.systems.filter((s) => s.cardholderData === "yes").length;
@@ -439,7 +439,7 @@ export function evidenceMarkdown(pack) {
     L.push("1. **What starts it.** A deprecation or new guidance from NIST, the IETF or PCI SSC; a published practical attack; a vendor or CVE advisory for a library or device listed here; or a weak item found in a review.");
     L.push("2. **Who decides.** Owner: ____________________ (role: ______________). Backup: ____________________. They decide whether it applies, how urgent it is, and sign off the change.");
     L.push("3. **How fast.** A practical attack on something protecting cardholder data: turn it off within ______ days. A deprecation with no practical attack: within ______ days. Record the dates in the review record.");
-    L.push("4. **How to turn it off.** The Where and Setting columns name the file, policy or server for each item. Make the change there, then block it from coming back with a rule in the scanner's policy file (.quantum-scan.yml) checked in CI.");
+    L.push("4. **How to turn it off.** The Where and Setting columns name the file, policy or server for each item. Make the change there, then block it from coming back with a rule in the scanner's policy file (.benthic.yml) checked in CI.");
     L.push("5. **Test and roll back.** Check the change with this pack's live check before and after. Keep the previous setting ready to restore if clients fail, and note any exception with a reason and an end date.");
     L.push("6. **Incident response.** If keys or traffic may already have been exposed, hand over to your incident response plan (PCI DSS 12.10): rotate keys, reissue certificates, and assess what was protected.");
     L.push("7. **Record it.** Run this pack again, compare it with this one, and add the result to the review record.");
@@ -487,7 +487,7 @@ export function evidenceMarkdown(pack) {
         L.push("");
     }
     L.push("## Appendix D: how this pack was made", "");
-    L.push(`- Scanner: Hard Keel Quantum Scan ${p.version}`);
+    L.push(`- Scanner: Hard Keel Benthic ${p.version}`);
     L.push(`- Rules last checked: ${p.rulesUpdated}; rules digest (SHA-256): ${p.rulesDigest}`);
     L.push(`- Folder: ${cell(p.folder)}${p.commit ? `, at commit ${p.commit}${p.uncommittedChanges ? ", with changes not yet committed" : ", no uncommitted changes"}` : " (not a git checkout)"}`);
     if (p.scopeFile)

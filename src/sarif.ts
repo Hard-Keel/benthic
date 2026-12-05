@@ -79,7 +79,7 @@ export function buildSarif(findings: Finding[], toolVersion: string, opts: Sarif
       name,
       shortDescription: { text: f.title },
       fullDescription: { text: `${f.title}. ${when}` },
-      help: { text: `${when} Fix: ${f.fix}`, markdown: `**${name}**\n\n${when}\n\n**Fix:** ${f.fix}\n\n[About Hard Keel Quantum Scan](${HELP_URI})` },
+      help: { text: `${when} Fix: ${f.fix}`, markdown: `**${name}**\n\n${when}\n\n**Fix:** ${f.fix}\n\n[About Hard Keel Benthic](${HELP_URI})` },
       helpUri: HELP_URI,
       defaultConfiguration: { level: LEVEL[f.risk] },
       properties: { tags: tags(f), "security-severity": securitySeverity(f.risk, worst.get(id)!) },
@@ -90,7 +90,7 @@ export function buildSarif(findings: Finding[], toolVersion: string, opts: Sarif
   const policyOnly = (opts.policy ?? []).filter((v) => !v.finding && !v.allowed);
   const POLICY_RULE = "policy/inventory";
   if (policyOnly.length) {
-    const text = "An algorithm or key size that your encryption policy (.quantum-scan.yml) rules out. It doesn't change the grade.";
+    const text = "An algorithm or key size that your encryption policy (.benthic.yml) rules out. It doesn't change the grade.";
     rules.set(POLICY_RULE, { id: POLICY_RULE, name: "Not allowed by your encryption policy", shortDescription: { text: "Not allowed by your encryption policy" }, fullDescription: { text }, help: { text, markdown: text }, helpUri: HELP_URI, defaultConfiguration: { level: "warning" }, properties: { tags: ["security", "encryption", "policy"], "security-severity": "5.0" } });
   }
   const ruleIndex = new Map([...rules.keys()].map((id, i) => [id, i]));
@@ -103,7 +103,7 @@ export function buildSarif(findings: Finding[], toolVersion: string, opts: Sarif
       {
         tool: {
           driver: {
-            name: "Hard Keel Quantum Scan",
+            name: "Hard Keel Benthic",
             version: toolVersion,
             informationUri: HELP_URI,
             rules: [...rules.values()],

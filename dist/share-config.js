@@ -13,14 +13,35 @@ export { inCi };
 // The two lists live in share-lists.ts, which has no Node imports, so the service can load them too.
 import { INDUSTRIES, SIZES } from "./share-lists.js";
 export { INDUSTRIES, SIZES };
-export function settingsPath(env = process.env, platform = process.platform) {
-    if (env.QUANTUM_SCAN_CONFIG)
-        return resolve(env.QUANTUM_SCAN_CONFIG);
+/**
+ * A setting from the environment. BENTHIC_<name> first, then QUANTUM_SCAN_<name>, the variable's name
+ * before the scanner was called Benthic, so pipelines set up then keep working.
+ */
+export function envSetting(name, env = process.env) {
+    return env[`BENTHIC_${name}`] || env[`QUANTUM_SCAN_${name}`] || undefined;
+}
+function settingsFile(name, env, platform) {
     if (platform === "win32" && env.APPDATA)
-        return join(env.APPDATA, "Hard Keel", "quantum-scan.json");
+        return join(env.APPDATA, "Hard Keel", name);
     if (platform === "darwin")
-        return join(homedir(), "Library", "Application Support", "Hard Keel", "quantum-scan.json");
-    return join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "hardkeel", "quantum-scan.json");
+        return join(homedir(), "Library", "Application Support", "Hard Keel", name);
+    return join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "hardkeel", name);
+}
+/** Where settings are saved. */
+export function settingsPath(env = process.env, platform = process.platform) {
+    const set = envSetting("CONFIG", env);
+    return set ? resolve(set) : settingsFile("benthic.json", env, platform);
+}
+/**
+ * Where settings are read from: the saved file, or until one is saved under the new name, the one saved
+ * before the scanner was called Benthic, so an opt-out, offline mode and the install id carry over.
+ */
+export function settingsReadPath(env = process.env, platform = process.platform) {
+    const path = settingsPath(env, platform);
+    if (envSetting("CONFIG", env) || existsSync(path))
+        return path;
+    const before = settingsFile("quantum-scan.json", env, platform);
+    return existsSync(before) ? before : path;
 }
 function fresh() {
     return {
@@ -32,7 +53,7 @@ function fresh() {
         state: {},
     };
 }
-export function loadSettings(path = settingsPath()) {
+export function loadSettings(path = settingsReadPath()) {
     const base = fresh();
     if (!existsSync(path))
         return base;
@@ -70,27 +91,27 @@ export function folderKey(folder) {
 const FALSE = /^(0|false|no|off)$/i;
 /**
  * Whether this run may send its summary, and why not. In a pipeline nothing is sent unless
- * QUANTUM_SCAN_SHARING=on turns it on: an outbound call nobody approved can block a build's sign-off.
+ * BENTHIC_SHARING=on turns it on: an outbound call nobody approved can block a build's sign-off.
  */
 export function sharingState(s, opts, env = process.env) {
-    if (opts.offline || s.offline || /^(1|true|yes|on)$/i.test(env.QUANTUM_SCAN_OFFLINE ?? ""))
+    if (opts.offline || s.offline || /^(1|true|yes|on)$/i.test(envSetting("OFFLINE", env) ?? ""))
         return "offline";
-    if (FALSE.test(env.QUANTUM_SCAN_SHARING ?? ""))
+    if (FALSE.test(envSetting("SHARING", env) ?? ""))
         return "env-off";
     if (env.DO_NOT_TRACK && env.DO_NOT_TRACK !== "0")
         return "do-not-track";
-    if (inCi(env) && !/^(1|true|yes|on)$/i.test(env.QUANTUM_SCAN_SHARING ?? ""))
+    if (inCi(env) && !/^(1|true|yes|on)$/i.test(envSetting("SHARING", env) ?? ""))
         return "ci";
     return s.sharing === "off" ? "off" : "on";
 }
-export const NOTICE = `Hard Keel Quantum Scan shares anonymized, aggregated usage stats about how its
+export const NOTICE = `Hard Keel Benthic shares anonymized, aggregated usage stats about how its
 checks perform and what kinds of encryption they find, to improve our products.
 It never includes your code, keys, files, server names, IP addresses or company name.
 
-  See what's sent:      quantum-scan config show-shared
-  Turn it off:          quantum-scan config sharing off   (or QUANTUM_SCAN_SHARING=off)
-  In CI pipelines:      off unless QUANTUM_SCAN_SHARING=on
-  Send nothing at all:  --offline                         (or QUANTUM_SCAN_OFFLINE=1)
+  See what's sent:      benthic config show-shared
+  Turn it off:          benthic config sharing off        (or BENTHIC_SHARING=off)
+  In CI pipelines:      off unless BENTHIC_SHARING=on
+  Send nothing at all:  --offline                         (or BENTHIC_OFFLINE=1)
   Details:              https://hardkeel.com/privacy/
 `;
 /**

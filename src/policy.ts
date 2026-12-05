@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Shield-1.0.0
 // Copyright 2026 Hard Keel (https://hardkeel.com)
 // Your own encryption policy, in YAML: what isn't allowed, the smallest key sizes, the exceptions you
-// have agreed to and until when, and severities that fit your project. Read from .quantum-scan.yml at
+// have agreed to and until when, and severities that fit your project. Read from .benthic.yml at
 // the top of the scanned folder, or from --policy <file>.
 //
 //   name: Acme encryption policy
@@ -19,13 +19,13 @@
 //   fail: true                             # same as --fail-on policy
 //
 // A policy never changes the grade, which is the same for everyone. Severity changes show in the
-// report, SARIF and JSON. To hide a finding altogether, use .quantum-scan-ignore.
+// report, SARIF and JSON. To hide a finding altogether, use .benthic-ignore.
 
 import type { InventoryItem } from "./inventory.ts";
 import type { Finding, Severity } from "./types.ts";
 import { parseYaml, YamlError } from "./yaml.ts";
 
-export const POLICY_FILES = [".quantum-scan.yml", ".quantum-scan.yaml"];
+export const POLICY_FILES = [".benthic.yml", ".benthic.yaml", ".quantum-scan.yml", ".quantum-scan.yaml"]; // the last two: names from before Benthic
 
 export interface AllowEntry {
   path?: string;

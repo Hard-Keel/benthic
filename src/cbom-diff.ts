@@ -4,7 +4,7 @@
 // changed, like a key size, a parameter set, a risk or the places it is used. Works on CBOMs from this
 // tool and from other tools that write CycloneDX cryptographic assets.
 //
-//   quantum-scan diff before.cbom.json after.cbom.json [--format text|json] [--fail-on added,new-risk]
+//   benthic diff before.cbom.json after.cbom.json [--format text|json] [--fail-on added,new-risk]
 
 export interface Asset {
   key: string; // what makes two components the same asset: its type and name (or package URL)

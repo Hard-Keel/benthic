@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: PolyForm-Shield-1.0.0
 // Copyright 2026 Hard Keel (https://hardkeel.com)
-// .quantum-scan-ignore: findings a team has looked at and marked not an issue.
+// .benthic-ignore: findings a team has looked at and marked not an issue.
 //
 //   # comments start with #
 //   rule:py-weak-hash          a rule, everywhere
 //   legacy/                    every finding under a folder
 //   src/old.py                 every finding in one file
 //   src/old.py:py-weak-hash    one rule in one file
-//   example.com:443:web-tls-static-rsa   a known leftover on a website (quantum-scan map)
-//   example.com                every finding on a website, any port (quantum-scan map)
+//   example.com:443:web-tls-static-rsa   a known leftover on a website (benthic map)
+//   example.com                every finding on a website, any port (benthic map)
 //
 // Windows-style paths (legacy\old.py) work too.
 // Leaked keys and passwords can't be ignored by rule or by folder, only file by file, so one line can't hide
@@ -16,7 +16,16 @@
 
 import type { Finding } from "./types.ts";
 
-export const IGNORE_FILE = ".quantum-scan-ignore";
+export const IGNORE_FILE = ".benthic-ignore";
+/** The ignore file's name before the scanner was called Benthic. Still read when there's no .benthic-ignore. */
+export const OLD_IGNORE_FILE = ".quantum-scan-ignore";
+
+/** The ignore file in a folder: .benthic-ignore, or the older name when only that one is there. */
+export function ignoreFileIn(dir: string, exists: (path: string) => boolean): string {
+  const path = `${dir.replace(/[\\/]+$/, "")}/${IGNORE_FILE}`;
+  const old = `${dir.replace(/[\\/]+$/, "")}/${OLD_IGNORE_FILE}`;
+  return !exists(path) && exists(old) ? old : path;
+}
 
 interface Entry {
   rule?: string;

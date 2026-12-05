@@ -40,7 +40,7 @@ export function readBaseline(text: string): Map<string, BaselineCount> {
     for (const [name, list] of group(d.findings)) out.set(name, { name, count: list.length, risk: list[0].risk });
     return out;
   }
-  throw new Error("The baseline isn't a Quantum Scan CBOM or JSON report.");
+  throw new Error("The baseline isn't a Benthic CBOM or JSON report.");
 }
 
 /** The same name the CBOM gives each algorithm: "RSA-2048", "ECDSA P-256", "MD5". */

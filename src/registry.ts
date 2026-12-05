@@ -206,7 +206,7 @@ export class RegistryClient {
   }
 
   private headers(extra: Record<string, string> = {}): Record<string, string> {
-    const h: Record<string, string> = { "user-agent": "hard-keel-quantum-scan", ...extra };
+    const h: Record<string, string> = { "user-agent": "hard-keel-benthic", ...extra };
     if (this.token) h.authorization = this.basic ? `Basic ${this.token}` : `Bearer ${this.token}`;
     return h;
   }
@@ -257,12 +257,12 @@ export class RegistryClient {
     const scope = `repository:${this.ref.repository}:pull`;
     let res: Response;
     if (this.cred?.identityToken && safe) {
-      const form = new URLSearchParams({ grant_type: "refresh_token", refresh_token: this.cred.identityToken, service: params.service ?? "", scope, client_id: "hard-keel-quantum-scan" });
-      res = await this.fetcher(realm.toString(), { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "user-agent": "hard-keel-quantum-scan" }, body: form.toString() });
+      const form = new URLSearchParams({ grant_type: "refresh_token", refresh_token: this.cred.identityToken, service: params.service ?? "", scope, client_id: "hard-keel-benthic" });
+      res = await this.fetcher(realm.toString(), { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "user-agent": "hard-keel-benthic" }, body: form.toString() });
     } else {
       if (params.service) realm.searchParams.set("service", params.service);
       realm.searchParams.set("scope", scope);
-      const h: Record<string, string> = { "user-agent": "hard-keel-quantum-scan" };
+      const h: Record<string, string> = { "user-agent": "hard-keel-benthic" };
       if (this.cred?.username && this.cred.password !== undefined && safe) h.authorization = `Basic ${Buffer.from(`${this.cred.username}:${this.cred.password}`).toString("base64")}`;
       res = await this.fetcher(realm.toString(), { headers: h });
     }

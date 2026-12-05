@@ -2,13 +2,13 @@
 // Copyright 2026 Hard Keel (https://hardkeel.com)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run } from "../src/cli.ts";
-import { applyIgnore, parseIgnore } from "../src/ignore.ts";
+import { applyIgnore, ignoreFileIn, parseIgnore } from "../src/ignore.ts";
 import { band, buildPayload, diffRuns, type Payload, type RunFacts } from "../src/share.ts";
-import { loadSettings, sharingState, showNoticeIfNeeded } from "../src/share-config.ts";
+import { envSetting, loadSettings, settingsPath, settingsReadPath, sharingState, showNoticeIfNeeded } from "../src/share-config.ts";
 import { scanFile } from "../src/scan.ts";
 
 const settings = () => loadSettings(join(mkdtempSync(join(tmpdir(), "qs-")), "s.json"));
@@ -131,4 +131,31 @@ test("cli: sends one summary per run, nothing with --offline or sharing off, and
     process.stderr.write = quiet.err;
     delete process.env.QUANTUM_SCAN_CONFIG;
   }
+});
+
+test("rename: the older environment names, settings file and ignore file still work", () => {
+  assert.equal(envSetting("SHARING", { QUANTUM_SCAN_SHARING: "off" }), "off");
+  assert.equal(envSetting("SHARING", { BENTHIC_SHARING: "on", QUANTUM_SCAN_SHARING: "off" }), "on");
+  assert.equal(sharingState(settings(), {}, { QUANTUM_SCAN_OFFLINE: "1" }), "offline");
+  assert.equal(sharingState(settings(), {}, { BENTHIC_SHARING: "off" }), "env-off");
+
+  const home = mkdtempSync(join(tmpdir(), "qs-"));
+  const env = { XDG_CONFIG_HOME: home };
+  assert.equal(settingsPath(env, "linux"), join(home, "hardkeel", "benthic.json"));
+  assert.equal(settingsReadPath(env, "linux"), join(home, "hardkeel", "benthic.json"));
+  mkdirSync(join(home, "hardkeel"));
+  writeFileSync(join(home, "hardkeel", "quantum-scan.json"), JSON.stringify({ sharing: "off", id: "a".repeat(32) }));
+  assert.equal(settingsReadPath(env, "linux"), join(home, "hardkeel", "quantum-scan.json"));
+  const before = loadSettings(settingsReadPath(env, "linux"));
+  assert.equal(before.sharing, "off");
+  assert.equal(before.id, "a".repeat(32));
+  writeFileSync(join(home, "hardkeel", "benthic.json"), JSON.stringify({ sharing: "on" }));
+  assert.equal(settingsReadPath(env, "linux"), join(home, "hardkeel", "benthic.json"));
+
+  const dir = mkdtempSync(join(tmpdir(), "qs-"));
+  assert.equal(ignoreFileIn(dir, existsSync), `${dir}/.benthic-ignore`);
+  writeFileSync(join(dir, ".quantum-scan-ignore"), "a.py\n");
+  assert.equal(ignoreFileIn(dir, existsSync), `${dir}/.quantum-scan-ignore`);
+  writeFileSync(join(dir, ".benthic-ignore"), "b.py\n");
+  assert.equal(ignoreFileIn(dir, existsSync), `${dir}/.benthic-ignore`);
 });

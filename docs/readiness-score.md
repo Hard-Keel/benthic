@@ -95,9 +95,9 @@ Score 75, which is a B from the score, held to **C** by the weak encryption. Rep
 
 ## The badge
 
-The free command-line scanner writes the badge as a file: `npx @hardkeel/quantum-scan --badge quantum-readiness.svg`.
+The free command-line scanner writes the badge as a file: `npx @hardkeel/benthic --badge quantum-readiness.svg`.
 
-The Hard Keel Quantum Scan GitHub app keeps a live badge for public repositories, refreshed after merges to the default branch:
+The Hard Keel Benthic GitHub app keeps a live badge for public repositories, refreshed after merges to the default branch:
 
 ```
 [![Quantum readiness](https://scan.hardkeel.com/badge/OWNER/REPO.svg)](https://hardkeel.com/learn/quantum-readiness-score/)

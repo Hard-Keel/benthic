@@ -26,7 +26,7 @@ export function httpGet(version: string): HttpGet {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
     try {
-      const res = await fetch(url, { redirect: "manual", signal: ctl.signal, headers: { accept: "application/json, application/samlmetadata+xml, application/xml;q=0.9, */*;q=0.1", "user-agent": `hardkeel-quantum-scan/${version}` } });
+      const res = await fetch(url, { redirect: "manual", signal: ctl.signal, headers: { accept: "application/json, application/samlmetadata+xml, application/xml;q=0.9, */*;q=0.1", "user-agent": `hardkeel-benthic/${version}` } });
       if (res.status !== 200) return { status: res.status, body: "" };
       const reader = res.body?.getReader();
       let body = "";

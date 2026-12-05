@@ -195,7 +195,7 @@ export interface NetIO {
   sleep(ms: number): Promise<void>;
 }
 
-const UA = "HardKeelQuantumScan/1 (look-only; https://hardkeel.com/quantum-scan/)";
+const UA = "HardKeelBenthic/1 (look-only; https://hardkeel.com/quantum-scan/)";
 
 function readBody(res: NodeJS.ReadableStream, max = 65536): Promise<string> {
   return new Promise((resolve) => {

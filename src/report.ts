@@ -116,7 +116,7 @@ export function prComment(
 
   const lines = [
     COMMENT_MARKER,
-    `### <img src="${LOGO}" width="20" height="20" alt=""> Hard Keel Quantum Scan`,
+    `### <img src="${LOGO}" width="20" height="20" alt=""> Hard Keel Benthic`,
     "",
     prHeadline(fs),
   ];
@@ -207,6 +207,6 @@ export function migrationReportMarkdown(repo: string, fs: Finding[], scannedAt: 
     out.push(`| ${i + 1} | ${esc(g.algorithm)} | ${g.count} | ${files} | ${g.when} | ${esc(g.fix)} |`);
   });
   if (!plan.length) out.push("| | Nothing found | | | | |");
-  out.push("", coverage ?? "This report lists what the scanner found in source code and infrastructure config in the repository. It does not cover compiled dependencies, running services or certificates in use. quantum-scan image checks container images, and quantum-scan map checks websites, networks and machines.");
+  out.push("", coverage ?? "This report lists what the scanner found in source code and infrastructure config in the repository. It does not cover compiled dependencies, running services or certificates in use. benthic image checks container images, and benthic map checks websites, networks and machines.");
   return out.join("\n");
 }

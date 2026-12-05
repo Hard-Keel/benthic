@@ -16,7 +16,7 @@ export interface MapExtras {
 }
 
 export interface MapReport {
-  tool: "hard-keel-quantum-scan";
+  tool: "hard-keel-benthic";
   version: string;
   createdAt: string;
   areas: { area: string; checked: number; skipped: { target: string; reason: string }[]; errors: { target: string; kind: string; message: string }[] }[];
@@ -27,7 +27,7 @@ export interface MapReport {
   ratings: Record<Rating, number>;
   findings: MapFinding[];
   strengths: MapStrength[];
-  /** Known leftovers marked as accepted in .quantum-scan-ignore. Listed, but left out of the counts and the score. */
+  /** Known leftovers marked as accepted in .benthic-ignore. Listed, but left out of the counts and the score. */
   accepted: MapFinding[];
   /** Cloud data whose keys the provider holds. Advice: listed, not scored. */
   cloudKeys: CloudKeyAdvice[];
@@ -49,7 +49,7 @@ export function buildMapReport(results: AreaResult[], ranked: MapFinding[], vers
   const ratings: Record<Rating, number> = { high: 0, medium: 0, low: 0 };
   for (const f of ranked) ratings[f.rating ?? "low"]++;
   return {
-    tool: "hard-keel-quantum-scan",
+    tool: "hard-keel-benthic",
     version,
     createdAt: now.toISOString(),
     areas: results.map((r) => ({ area: r.area, checked: r.checked.length, skipped: r.skipped, errors: r.errors.map(({ target, kind, message }) => ({ target, kind, message })) })),
@@ -80,7 +80,7 @@ export const nothingChecked = (r: MapReport) => !r.areas.some((a) => a.checked >
 const NOT_GRADED = "Quantum readiness: not graded, because nothing was checked.";
 
 export function mapText(r: MapReport): string {
-  const out = ["Hard Keel Quantum Scan · encryption map", "", nothingChecked(r) ? NOT_GRADED : gradeSentence(r.score)];
+  const out = ["Hard Keel Benthic · encryption map", "", nothingChecked(r) ? NOT_GRADED : gradeSentence(r.score)];
   if (r.people) out.push(peopleSentence(r.people));
   if (r.areas.length) out.push("");
   for (const a of r.areas) {
@@ -115,7 +115,7 @@ export function mapText(r: MapReport): string {
     for (const g of r.people.gaps.slice(0, 12)) out.push(`   ${g.answer === "no" ? "No" : "Not sure"}: ${g.question}`, `      ${g.fix}`);
   }
   if (r.accepted.length) {
-    out.push("", `Accepted as known leftovers (${r.accepted.length}), from ${".quantum-scan-ignore"}; not counted in the score`);
+    out.push("", `Accepted as known leftovers (${r.accepted.length}), from ${".benthic-ignore"}; not counted in the score`);
     for (const f of r.accepted.slice(0, 10)) out.push(`   ${f.target}  ${f.title}`);
   }
   const errors = r.areas.flatMap((a) => a.errors);
@@ -216,7 +216,7 @@ export function mapHtml(r: MapReport, activity: string[]): string {
       }</section>`
     : "";
   const accepted = r.accepted.length
-    ? `<section><h2>Accepted as known leftovers <span class="count">${r.accepted.length}</span></h2><p class="note">Marked in .quantum-scan-ignore. Listed so nothing is hidden, but left out of the counts and the score.</p>${groupFindings(r.accepted).map((x, i) => item(x, `A.${i + 1}`)).join("")}</section>`
+    ? `<section><h2>Accepted as known leftovers <span class="count">${r.accepted.length}</span></h2><p class="note">Marked in .benthic-ignore. Listed so nothing is hidden, but left out of the counts and the score.</p>${groupFindings(r.accepted).map((x, i) => item(x, `A.${i + 1}`)).join("")}</section>`
     : "";
   const areas = r.areas
     .map((a) => {
@@ -316,7 +316,7 @@ footer{margin-top:36pt;break-inside:avoid}
 <div class="cover">
 <div class="eyebrow">Quantum readiness report</div>
 <h1>Encryption map</h1>
-<p class="sub">Prepared ${esc(longDate(r.createdAt))} with Hard Keel Quantum Scan ${esc(r.version)}</p>
+<p class="sub">Prepared ${esc(longDate(r.createdAt))} with Hard Keel Benthic ${esc(r.version)}</p>
 ${verdict}
 ${peopleVerdict}
 ${stats}
@@ -332,7 +332,7 @@ ${cloud}
 ${people}
 ${accepted}
 <section><h2>What was checked</h2><ul class="plain">${areas || "<li>Nothing this time.</li>"}</ul></section>
-<section class="about"><h2>About this report</h2><p>Quantum Scan uses look-only checks: normal connections and local settings, with no logins, changes or attack traffic. Findings are ranked by what breaks first: weak encryption that is unsafe today, then traffic that could be recorded now and decrypted later, then long-lived signatures, then everything else that uses RSA or elliptic curves.</p><p>The grade uses Hard Keel method v${esc(g.method)}, the same as a code scan. This report was created on your computer and stays there unless you share it. It names your systems, so treat it as confidential.</p></section>
+<section class="about"><h2>About this report</h2><p>Benthic uses look-only checks: normal connections and local settings, with no logins, changes or attack traffic. Findings are ranked by what breaks first: weak encryption that is unsafe today, then traffic that could be recorded now and decrypted later, then long-lived signatures, then everything else that uses RSA or elliptic curves.</p><p>The grade uses Hard Keel method v${esc(g.method)}, the same as a code scan. This report was created on your computer and stays there unless you share it. It names your systems, so treat it as confidential.</p></section>
 <details><summary>Activity log (${activity.length} entries)</summary><pre>${esc(activity.join("\n"))}</pre></details>
 <footer><span>Hard Keel · Encryption map · Confidential</span><span>hardkeel.com · contact@hardkeel.com</span></footer>
 </main></body></html>
