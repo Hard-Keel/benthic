@@ -129,6 +129,18 @@ function recordAround(lines, idx) {
     }
     return lines.slice(start, end + 1).join("\n");
 }
+// A record is some of a file's lines joined with "\n", so it can only rate or look for something where
+// the whole file, joined the same way, does. Most files do neither, and then no line needs a record.
+const TABLE_HINT = new WeakMap();
+function mayHoldTable(lines) {
+    let hint = TABLE_HINT.get(lines);
+    if (hint === undefined) {
+        const all = lines.join("\n");
+        hint = RATING.test(all) || ROW_RATING.test(all) || DETECT.test(all) || REGEX_CTOR.test(all);
+        TABLE_HINT.set(lines, hint);
+    }
+    return hint;
+}
 /**
  * Whether a line is part of a detection rule or a finding: a record that rates something and says
  * what it looks for or what it is, or one that says what to look for and names the rule.
@@ -136,6 +148,8 @@ function recordAround(lines, idx) {
 export function inDetectionTable(lines, idx) {
     const line = lines[idx];
     if (!line || !line.trim())
+        return false;
+    if (!mayHoldTable(lines))
         return false;
     const rec = recordAround(lines, idx);
     const rated = RATING.test(rec) || ROW_RATING.test(rec);

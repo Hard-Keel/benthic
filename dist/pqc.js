@@ -19,6 +19,9 @@ const CODE_OR_CONFIG = /\.(py|pyw|js|mjs|cjs|jsx|ts|mts|cts|tsx|go|java|kt|kts|s
 export function findPqc(path, content) {
     if (!CODE_OR_CONFIG.test(path) || content.includes("\u0000"))
         return [];
+    // Most files name no post-quantum algorithm at all. A line can only match where the whole file does.
+    if (!PQC_RULES.some((r) => r.pattern.test(content)))
+        return [];
     const out = [];
     const lines = content.split(/\r?\n/);
     // A translation catalog or a detection table names ML-KEM; it doesn't use it.

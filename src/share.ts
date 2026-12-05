@@ -45,8 +45,10 @@ export const MAP_ALGORITHMS = ["TLS key exchange", "SSH key exchange", "SSH host
   // Network and connected equipment (map-network.ts NET_RULES; listed here so the Worker needn't load network code).
   "Telnet", "Plain FTP", "Remote Desktop open", "VNC open", "Remote support tool", "Setup page open", "Admin page over plain HTTP", "Vendor default certificate", "Open print port", "LPD printing", "Camera stream port", "DVR service port", "MQTT without encryption", "Docker API open", "Docker API port open", "Database open on the network", "UPnP on the router", "Router forward from the internet"];
 
-const KNOWN_ALGORITHMS = new Set([...Object.keys(ALGORITHMS), ...MAP_ALGORITHMS, ...PQC_NAMES]);
-const RULE_ID = /^[a-z0-9][a-z0-9-]{0,59}$/;
+/** Algorithm names a summary may carry, besides "other". The service checks against the same set. */
+export const KNOWN_ALGORITHMS: ReadonlySet<string> = new Set([...Object.keys(ALGORITHMS), ...MAP_ALGORITHMS, ...PQC_NAMES]);
+/** The shape of a rule id: lower case, digits and hyphens. No spaces, dots or slashes, so no host names or addresses. */
+export const RULE_ID = /^[a-z0-9][a-z0-9-]{0,59}$/;
 
 /** Everything a run knows that the summary may be built from. */
 export interface RunFacts {

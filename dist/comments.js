@@ -82,6 +82,9 @@ export function blankRegexLiterals(line, path) {
         return line;
     let out = "";
     let quote = null;
+    // Once a literal runs to the end of the line unclosed, no later slash can close one either,
+    // so stop looking. Keeps a line of many slashes linear rather than quadratic.
+    let unclosed = false;
     for (let i = 0; i < line.length; i++) {
         const c = line[i];
         if (quote) {
@@ -99,7 +102,7 @@ export function blankRegexLiterals(line, path) {
             out += c;
             continue;
         }
-        if (c === "/" && line[i + 1] !== "/" && line[i + 1] !== "*") {
+        if (!unclosed && c === "/" && line[i + 1] !== "/" && line[i + 1] !== "*") {
             const before = out.trimEnd();
             if (before === "" || REGEX_BEFORE.test(before) || REGEX_WORD.test(before)) {
                 // Find the closing slash: not escaped, not inside a [...] class.
@@ -125,6 +128,8 @@ export function blankRegexLiterals(line, path) {
                     i = j;
                     continue;
                 }
+                if (j >= line.length)
+                    unclosed = true;
             }
         }
         out += c;

@@ -16,6 +16,7 @@
 - **Mistyped options stop the scan.** An unknown `--fail-on` name, an unknown option, a missing value or an unknown `--format` exits with 2 instead of passing silently. `quantum-scan tls` checks its `--format` too.
 - **Safer reports.** File and repository names are escaped in the Markdown report and pull request comments, control characters are removed from terminal output, and SARIF paths with `#` or `?` point at the right file.
 - **The GitHub Action scans once,** writes SARIF, CBOM and report from that run, and fails with the scanner's exit code even when no report was written.
+- **Faster scans of large repositories.** Files that name no post-quantum algorithm and hold no detection rules skip the line-by-line checks for them, and a line with many slashes no longer slows comment blanking. Results are unchanged.
 
 ## 0.8.0
 

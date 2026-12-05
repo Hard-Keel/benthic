@@ -10,21 +10,9 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { inCi } from "./share.js";
 export { inCi };
-export const INDUSTRIES = [
-    "finance",
-    "healthcare",
-    "government",
-    "defense",
-    "technology",
-    "telecom",
-    "energy-utilities",
-    "manufacturing",
-    "retail",
-    "education",
-    "professional-services",
-    "other",
-];
-export const SIZES = ["1-50", "51-250", "251-1000", "1000+"];
+// The two lists live in share-lists.ts, which has no Node imports, so the service can load them too.
+import { INDUSTRIES, SIZES } from "./share-lists.js";
+export { INDUSTRIES, SIZES };
 export function settingsPath(env = process.env, platform = process.platform) {
     if (env.QUANTUM_SCAN_CONFIG)
         return resolve(env.QUANTUM_SCAN_CONFIG);

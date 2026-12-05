@@ -13,23 +13,10 @@ import { inCi } from "./share.ts";
 
 export { inCi };
 
-export const INDUSTRIES = [
-  "finance",
-  "healthcare",
-  "government",
-  "defense",
-  "technology",
-  "telecom",
-  "energy-utilities",
-  "manufacturing",
-  "retail",
-  "education",
-  "professional-services",
-  "other",
-] as const;
+// The two lists live in share-lists.ts, which has no Node imports, so the service can load them too.
+import { INDUSTRIES, SIZES } from "./share-lists.ts";
+export { INDUSTRIES, SIZES };
 export type Industry = (typeof INDUSTRIES)[number];
-
-export const SIZES = ["1-50", "51-250", "251-1000", "1000+"] as const;
 export type Size = (typeof SIZES)[number];
 
 /** Per-folder memory of the last run, so the next run can tell what was fixed. Counts only, no paths. */
