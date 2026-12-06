@@ -85,7 +85,7 @@ jobs:
       # package. A brand-new package name can't have it until the first version exists, so for that
       # one release a short-lived npm token saved as the npm environment's NPM_TOKEN secret is used
       # instead; delete the secret once trusted publishing is on.
-      - run: npm publish ./release/*.tgz --access public
+      - run: npm publish ./release/*.tgz --access public --provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
       - name: Attach the signed files to the GitHub release
