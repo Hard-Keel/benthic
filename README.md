@@ -1,4 +1,4 @@
-# Hard Keel Quantum Scan
+# Hard Keel Benthic
 
 A free post-quantum readiness scanner. It finds encryption that quantum computers will break (RSA, elliptic curve and Diffie-Hellman), weak encryption, exposed infrastructure settings, and leaked keys or passwords in your code and infrastructure config, and with `map` and `cloud`, on your own websites, network equipment, cloud accounts and the machine you run it on.
 
@@ -6,16 +6,18 @@ It grades readiness from A+ to F and writes an encryption inventory (a CycloneDX
 
 Free to use and source available under the [PolyForm Shield License](#license). No account and no dependencies. Your code and results stay on your machine; see [Anonymized sharing](#anonymized-sharing) for the one small summary it sends, and how to turn it off.
 
+Benthic was called Quantum Scan before 1.0. The `quantum-scan` command, `.quantum-scan-ignore`, `.quantum-scan.yml` and the `QUANTUM_SCAN_` settings still work.
+
 ## Run it
 
 ```sh
-npx @hardkeel/quantum-scan
+npx @hardkeel/benthic
 ```
 
 Scans the current folder and prints what to fix now and what to plan for:
 
 ```
-Hard Keel Quantum Scan · 4 files scanned
+Hard Keel Benthic · 4 files scanned
 
 Quantum readiness: C (75/100, Hard Keel method v1). Weak encryption or exposed settings hold the grade at C or lower until they are fixed.
 
@@ -43,11 +45,11 @@ Plan for later
 | `--format text\|json\|sarif\|cyclonedx\|sonar` | What to print. SARIF works with GitHub code scanning; `cyclonedx` prints the encryption inventory (CBOM); `sonar` writes SonarQube external issues |
 | `--output <file>` | Write that output to a file |
 | `--fail-on <list>` | Exit with 1 on `secret`, `weak-now`, `exposed`, `quantum-vulnerable`, `increase`, `policy`, `profile`, or `none`. Default `secret,weak-now,exposed`. A name it doesn't know stops the scan with exit 2, as does any option it doesn't know |
-| `--policy <file>` | Check results against your own policy file. Without it, `.quantum-scan.yml` at the top of the scanned folder is used if there is one |
+| `--policy <file>` | Check results against your own policy file. Without it, `.benthic.yml` at the top of the scanned folder is used if there is one |
 | `--profile cnsa2` | Also list what NSA's CNSA 2.0 suite doesn't allow, like AES-128, SHA-256, ML-KEM-768 or SLH-DSA. With `--fail-on profile`, exit with 1 if there is any. Doesn't change the grade |
 | `--baseline <file>` | Compare with an earlier run (a CBOM from `--cbom`, or `--format json` output) and show what went up or down. With `--fail-on increase`, exit with 1 if anything quantum-breakable went up |
 | `--ignore-file <file>` | Use this ignore file instead of the one in the scanned folder |
-| `--no-repo-config` | Don't read `.quantum-scan-ignore` or `.quantum-scan.yml` from the scanned folder. Use it for changes from people you don't know, so a change can't hide its own findings |
+| `--no-repo-config` | Don't read `.benthic-ignore` or `.benthic.yml` from the scanned folder. Use it for changes from people you don't know, so a change can't hide its own findings |
 | `--quiet` | Leave out the closing line about installing on GitHub |
 | `--offline` | Send nothing to Hard Keel |
 
@@ -60,7 +62,7 @@ Every scan ends with a grade from A+ to F and a score out of 100. The method is 
 - **B:** key exchange that quantum computers will break, due to move by 2030.
 - **C or lower:** weak encryption or exposed settings to fix now. A leaked key or password holds the grade at D or lower.
 
-Put the grade on your README with `--badge quantum-readiness.svg`, or install Hard Keel Quantum Scan on GitHub to keep a live badge current for public repositories.
+Put the grade on your README with `--badge quantum-readiness.svg`, or install Hard Keel Benthic on GitHub to keep a live badge current for public repositories.
 
 ## What it looks for
 
@@ -79,12 +81,12 @@ A comment after code on the same line is left out, so `# was RS256` doesn't coun
 
 It reads code the way it's written, not one line at a time. A key size or algorithm held in a constant is read where it's used (`key_size=KEY_BITS`), a call spread over several lines is read as one, Python import aliases are followed (`RSA as PyRSA`), and import lines, type names and regular expressions that only mention an algorithm don't count.
 
-It reads Python, JavaScript and TypeScript, Go, Java, plus Rust, C#, PHP, Ruby, Swift and C or C++ with OpenSSL through community rules, and Terraform and OpenTofu, CloudFormation, Kubernetes manifests, Dockerfiles, and nginx, Apache and HAProxy configs. A plain scan looks at files only. To check live websites and this machine too, use `quantum-scan map`. To check your AWS, Azure or Google Cloud account, use `quantum-scan cloud`.
+It reads Python, JavaScript and TypeScript, Go, Java, plus Rust, C#, PHP, Ruby, Swift and C or C++ with OpenSSL through community rules, and Terraform and OpenTofu, CloudFormation, Kubernetes manifests, Dockerfiles, and nginx, Apache and HAProxy configs. A plain scan looks at files only. To check live websites and this machine too, use `benthic map`. To check your AWS, Azure or Google Cloud account, use `benthic cloud`.
 
 ## Container images
 
 ```sh
-npx @hardkeel/quantum-scan image ghcr.io/shop/api:1.4
+npx @hardkeel/benthic image ghcr.io/shop/api:1.4
 ```
 
 Pulls the image straight from its registry, read-only, using the `docker login` or `podman login` already on your machine (credential helpers included). No Docker daemon is needed and nothing in the image is run. Every manifest and layer is checked against its digest, and what each layer gave is cached by that digest, so a second image on the same base only reads its own layers (`--no-cache` turns that off). Multi-platform images default to `linux/amd64`; pick another with `--platform linux/arm64`.
@@ -93,7 +95,7 @@ A saved image works too, offline: `docker save` or `podman save` archives, OCI l
 
 ```sh
 docker save shop/api:1.4 -o api.tar
-npx @hardkeel/quantum-scan image api.tar
+npx @hardkeel/benthic image api.tar
 ```
 
 It applies the layers in order (deleted files stay deleted) and reports:
@@ -118,7 +120,7 @@ Every release is built and signed by this repository's release workflow, with np
 
 ```sh
 npm audit signatures
-gh attestation verify hardkeel-quantum-scan-<version>.tgz --repo Hard-Keel/quantum-scan-cli
+gh attestation verify hardkeel-benthic-<version>.tgz --repo Hard-Keel/benthic
 ```
 
 More in [docs/VERIFYING.md](docs/VERIFYING.md).
@@ -126,7 +128,7 @@ More in [docs/VERIFYING.md](docs/VERIFYING.md).
 ## Encryption map
 
 ```sh
-npx @hardkeel/quantum-scan map
+npx @hardkeel/benthic map
 ```
 
 Checks more than code, one area at a time, and asks before each one. For every area it says what it will touch, what it reads and what it never does. The answer is no unless you type yes.
@@ -135,12 +137,12 @@ Checks more than code, one area at a time, and asks before each one. For every a
 - **Websites and public services:** the encryption your sites, APIs and SSH servers offer, from about six normal connections each, a quarter second apart. It never logs in or sends attack traffic. It checks only domains you've proved are yours, with one DNS record that covers the domain and everything under it:
 
   ```sh
-  npx @hardkeel/quantum-scan prove example.com
+  npx @hardkeel/benthic prove example.com
   ```
 
-  Just want to know whether a site offers quantum-safe TLS? `quantum-scan tls example.com api.example.com:8443` makes two ordinary handshakes with each host you name (up to 20) and reports whether hybrid ML-KEM key exchange was agreed, plus the certificate's key. For SSH, name `ssh://git.example.com`: it reads the key exchange and host key methods the server announces before any login, and sends nothing but a client banner. Add `--require-pq` to exit with 1 if any host doesn't offer it, or `--cbom <file>` for the result as a CBOM. It contacts only the hosts you list and sends nothing to Hard Keel.
+  Just want to know whether a site offers quantum-safe TLS? `benthic tls example.com api.example.com:8443` makes two ordinary handshakes with each host you name (up to 20) and reports whether hybrid ML-KEM key exchange was agreed, plus the certificate's key. For SSH, name `ssh://git.example.com`: it reads the key exchange and host key methods the server announces before any login, and sends nothing but a client banner. Add `--require-pq` to exit with 1 if any host doesn't offer it, or `--cbom <file>` for the result as a CBOM. It contacts only the hosts you list and sends nothing to Hard Keel.
 
-  Not sure which hostnames you have? `quantum-scan hosts example.com` lists the names under your domain from public certificate logs (crt.sh), including old APIs and staging sites people forget. It reads the public log only and contacts none of the hosts; paste the list into `map` to check them. Add `--all` for names seen only on certificates that expired in the last year, or `--json`.
+  Not sure which hostnames you have? `benthic hosts example.com` lists the names under your domain from public certificate logs (crt.sh), including old APIs and staging sites people forget. It reads the public log only and contacts none of the hosts; paste the list into `map` to check them. Add `--all` for names seen only on certificates that expired in the last year, or `--json`.
 
   For each proved website that answers, `map` also reads its sign-in setup, if it has one, and reports how its tokens are signed: the OpenID Connect discovery document at `/.well-known/openid-configuration` and its signing keys, or SAML metadata if you list the metadata URL (for example `https://adfs.example.com/FederationMetadata/2007-06/FederationMetadata.xml`). RSA and ECDSA signatures are quantum-breakable, and SAML signing certificates tend to live for years, so they rank high. Unsigned tokens (`none`), RSA keys under 2048 bits and SHA-1 signatures are flagged as broken now. Keys hosted on a domain you haven't proved are not fetched.
 
@@ -155,16 +157,16 @@ Checks more than code, one area at a time, and asks before each one. For every a
 Two more parts of the report aren't scans:
 
 - **Who can read your cloud data:** where your Terraform or CloudFormation stores data in cloud storage, databases, disks or backups with keys the provider holds, or with your key in the provider's key service. Those keys protect against a stolen disk, not against the provider, someone working there, or a legal demand made to them. For data no third party should be able to read, it recommends encrypting before upload or keeping the keys in an external key store you hold. Listed as advice, not scored.
-- **People and process:** 18 optional yes/no questions about what no scan can see: phishing and social-engineering training, call-back checks on payment and password requests, multi-factor sign-in, admin accounts, leavers, vendor access, default passwords, firmware, printer job storage, guest and payment network separation, containment, sandboxing, cloud keys, backups, a breach plan and logs. Your answers get their own score next to the technical findings. They're saved in `quantum-scan-map/people.json`, kept out of the scope file, and never sent anywhere.
+- **People and process:** 18 optional yes/no questions about what no scan can see: phishing and social-engineering training, call-back checks on payment and password requests, multi-factor sign-in, admin accounts, leavers, vendor access, default passwords, firmware, printer job storage, guest and payment network separation, containment, sandboxing, cloud keys, backups, a breach plan and logs. Your answers get their own score next to the technical findings. They're saved in `benthic-map/people.json`, kept out of the scope file, and never sent anywhere.
 
-Results get the same readiness grade as a code scan, and are ranked by when to act: broken now, at risk from data recorded now and read later, long-lived signatures, then the rest. Each finding is also rated high, medium or low: internet-facing systems and keys that must stay trusted for years come first, short-lived signatures inside your own systems last. The map is written to `quantum-scan-map/` as `map.html` (a report you can open in any browser and save as a PDF), `map.json`, a CycloneDX CBOM (`map.cbom.json`), the findings as SARIF (`map.sarif.json`, for security tools that read SARIF; code findings point at their file and line) and `activity.log`, which lists every connection and every file read, with the time and the reason. Nothing leaves your machine except the summary below.
+Results get the same readiness grade as a code scan, and are ranked by when to act: broken now, at risk from data recorded now and read later, long-lived signatures, then the rest. Each finding is also rated high, medium or low: internet-facing systems and keys that must stay trusted for years come first, short-lived signatures inside your own systems last. The map is written to `benthic-map/` as `map.html` (a report you can open in any browser and save as a PDF), `map.json`, a CycloneDX CBOM (`map.cbom.json`), the findings as SARIF (`map.sarif.json`, for security tools that read SARIF; code findings point at their file and line) and `activity.log`, which lists every connection and every file read, with the time and the reason. Nothing leaves your machine except the summary below.
 
-For pipelines, save your answers to `quantum-scan.scope.json` when asked, then run `quantum-scan map --scope quantum-scan.scope.json`. It checks only what the file lists. Add `--fail-on broken` to fail the build when anything is broken now.
+For pipelines, save your answers to `benthic.scope.json` when asked, then run `benthic map --scope benthic.scope.json`. It checks only what the file lists. Add `--fail-on broken` to fail the build when anything is broken now.
 
 ## Cloud accounts
 
 ```sh
-npx @hardkeel/quantum-scan cloud --provider aws
+npx @hardkeel/benthic cloud --provider aws
 ```
 
 Reads the encryption settings of your AWS, Azure or Google Cloud account through the provider's own command line tool (`aws`, `az` or `gcloud`) and the sign-in already on your machine, including profiles and single sign-on. It makes only list, describe, get and show calls, from a fixed list built into the tool. It never creates, changes or deletes anything, never uses a key, never reads secrets or private keys, and never asks for, stores or sends credentials.
@@ -176,9 +178,9 @@ Reads the encryption settings of your AWS, Azure or Google Cloud account through
 A full AWS account with every region takes a few minutes, because each region is read separately. Use `--region` to check fewer.
 
 ```sh
-quantum-scan cloud --provider aws --profile prod --region us-east-1,us-west-2
-quantum-scan cloud --provider aws,azure,gcp --cbom cloud.cbom.json --report cloud-report.md --html cloud.html
-quantum-scan cloud --provider gcp --project my-project --format sarif --output cloud.sarif.json
+benthic cloud --provider aws --profile prod --region us-east-1,us-west-2
+benthic cloud --provider aws,azure,gcp --cbom cloud.cbom.json --report cloud-report.md --html cloud.html
+benthic cloud --provider gcp --project my-project --format sarif --output cloud.sarif.json
 ```
 
 | Option | What it does |
@@ -191,7 +193,7 @@ quantum-scan cloud --provider gcp --project my-project --format sarif --output c
 | `--location <list>` | Google Cloud KMS locations. Default: all |
 | `--html <file>` | Write the report as HTML, ready to save as a PDF |
 
-`--cbom`, `--report`, `--format`, `--output`, `--fail-on broken` and `--offline` work as they do for a code scan. Results get the same tiers and high, medium and low ratings as `map`. You can also add cloud accounts to `quantum-scan map`, which asks first, or to a scope file:
+`--cbom`, `--report`, `--format`, `--output`, `--fail-on broken` and `--offline` work as they do for a code scan. Results get the same tiers and high, medium and low ratings as `map`. You can also add cloud accounts to `benthic map`, which asks first, or to a scope file:
 
 ```json
 "cloud": { "aws": { "profile": "prod", "regions": ["us-east-1"] }, "azure": { "subscriptions": ["..."] }, "gcp": { "projects": ["my-project"] } }
@@ -208,7 +210,7 @@ AWS: attach this policy to the role or user you sign in with. The AWS-managed `R
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "QuantumScanReadOnly",
+      "Sid": "BenthicReadOnly",
       "Effect": "Allow",
       "Action": [
         "ec2:DescribeRegions",
@@ -258,7 +260,7 @@ If a permission is missing, that service is listed as not checked and the rest s
 
 ## Leaving out findings you've reviewed
 
-Add a `.quantum-scan-ignore` file to the scanned folder:
+Add a `.benthic-ignore` file to the scanned folder:
 
 ```
 # a check everywhere
@@ -272,9 +274,9 @@ src/hash.py:py-weak-hash
 
 A leaked key or password can only be left out by naming its file, never by check or folder alone.
 
-The ignore file arrives with the code, so the scan says how many findings it hid, and how many of those were leaked keys, in the text output, `--format json` (`suppressed`), SARIF (`runs[0].properties.suppressed`) and the migration report. Review changes to `.quantum-scan-ignore` the way you review code. To scan changes from people you don't know, add `--no-repo-config`, and keep your own ignore file outside the code with `--ignore-file`.
+The ignore file arrives with the code, so the scan says how many findings it hid, and how many of those were leaked keys, in the text output, `--format json` (`suppressed`), SARIF (`runs[0].properties.suppressed`) and the migration report. Review changes to `.benthic-ignore` the way you review code. To scan changes from people you don't know, add `--no-repo-config`, and keep your own ignore file outside the code with `--ignore-file`.
 
-For `quantum-scan map`, the same file in the folder you run it from can accept a known leftover on a website or this machine, for example a setting your host won't let you change:
+For `benthic map`, the same file in the folder you run it from can accept a known leftover on a website or this machine, for example a setting your host won't let you change:
 
 ```
 # one check on one site
@@ -287,7 +289,7 @@ Accepted items still appear in the report, in their own section, but don't count
 
 ## Your own policy
 
-Put a `.quantum-scan.yml` at the top of the repository, or pass `--policy <file>`:
+Put a `.benthic.yml` at the top of the repository, or pass `--policy <file>`:
 
 ```yaml
 name: Acme encryption policy
@@ -310,23 +312,23 @@ Each break of the policy is listed with its file and line. An exception past its
 ## Evidence for a compliance review
 
 ```
-quantum-scan evidence . --scope scope.yml --out crypto-inventory
+benthic evidence . --scope scope.yml --out crypto-inventory
 ```
 
 Writes a cryptographic inventory for a review such as PCI DSS 12.3.3: every protocol version, cipher suite and encryption method in use, the strong ones too, not only the problems. Each row has its system, whether that system handles cardholder data, a purpose, where it was seen (file and line, live host or cloud account), and how it holds up today and against a quantum computer, with the source for that rating (NIST SP 800-52r2, RFC 8996 and the like). There's no grade.
 
 - **Cipher suites are expanded.** An OpenSSL cipher string like `HIGH:!aNULL:!MD5` is turned into the suites it actually enables, and so is a named cloud policy, like `ELBSecurityPolicy-TLS13-1-2-2021-06` or `AppGwSslPolicy20220101`. Settings are read from nginx, Apache, HAProxy, sshd and ssh config, Terraform and CloudFormation, Kubernetes ingress annotations, and Node, Go, Java and Python code.
-- **Live checks.** For each host the scope names, it makes read-only handshakes, one at a time, to list every TLS version and suite the server accepts and its certificate's issuer and expiry. An `ssh://` host, or port 22, lists every SSH algorithm offered. `--no-live` skips them. A saved `quantum-scan cloud --format json` result can be added with `--cloud`.
-- **The scope is yours.** `--scope` names which folders, hosts and cloud accounts make up each system. It's never read from the scanned folder by itself, and `.quantum-scan-ignore` isn't read either, so nothing in the code can quietly hide a finding. What's found outside the scope goes in an appendix, not the inventory.
+- **Live checks.** For each host the scope names, it makes read-only handshakes, one at a time, to list every TLS version and suite the server accepts and its certificate's issuer and expiry. An `ssh://` host, or port 22, lists every SSH algorithm offered. `--no-live` skips them. A saved `benthic cloud --format json` result can be added with `--cloud`.
+- **The scope is yours.** `--scope` names which folders, hosts and cloud accounts make up each system. It's never read from the scanned folder by itself, and `.benthic-ignore` isn't read either, so nothing in the code can quietly hide a finding. What's found outside the scope goes in an appendix, not the inventory.
 - **Ready for review.** The pack has a review record (reviewer, role, date, a decision for each weak or legacy item, next review due and a signature line), a plan for when an algorithm breaks, a table of how it lines up with 12.3.3 and notes on 4.2.1, 4.2.1.1 and 3.6/3.7. Pass last year's `crypto-inventory.json` with `--baseline` to list what changed. Leaked keys go in their own appendix, masked.
 - **Proof of what was scanned.** The commit, whether it had uncommitted changes, the rules version and date, the hash of the scope file, and a `manifest.sha256` of the three files written.
 
-It writes `crypto-inventory.md`, `.csv` and `.json`. `--fail-on weak` exits with 1 when anything in scope is rated weak. Nothing is sent to Hard Keel. The pack is input to your own review; it is not an assessment by a QSA or a Report on Compliance. Run `quantum-scan evidence --help` for a scope file example.
+It writes `crypto-inventory.md`, `.csv` and `.json`. `--fail-on weak` exits with 1 when anything in scope is rated weak. Nothing is sent to Hard Keel. The pack is input to your own review; it is not an assessment by a QSA or a Report on Compliance. Run `benthic evidence --help` for a scope file example.
 
 ## Comparing two inventories
 
 ```
-quantum-scan diff before.cbom.json after.cbom.json
+benthic diff before.cbom.json after.cbom.json
 ```
 
 Lists the encryption methods and libraries added, removed and changed (risk, version, properties or where they're used) between two CycloneDX CBOMs, from this tool or any other. Assets are matched on their OID plus parameter set or curve, so two tools that name the same algorithm differently (`ML-DSA-65` and `ML-DSA (FIPS 204)`) still line up; names are only compared when an asset has no OID. Between two tools, a field only one of them writes isn't counted as a change. Add `--format json` for the full result, and `--fail-on added,removed,changed,new-risk` to fail CI. `new-risk` fails only when something weak or quantum-breakable was added or got worse.
@@ -347,16 +349,16 @@ In SARIF the same lines are related locations and a code flow, and in SonarQube 
 
 We share anonymized, aggregated usage stats about how our checks perform and what kinds of encryption they find, to improve our products. It never includes your code, keys, files, server names, IP addresses or company name. You can turn this off at any time, or run fully offline.
 
-**In CI pipelines nothing is sent.** When `CI` or `GITHUB_ACTIONS` is set, the scan makes no outbound call unless you turn sharing on with `QUANTUM_SCAN_SHARING=on`. A build that must not call out to anything it hasn't approved can run the scan as is.
+**In CI pipelines nothing is sent.** When `CI` or `GITHUB_ACTIONS` is set, the scan makes no outbound call unless you turn sharing on with `BENTHIC_SHARING=on`. A build that must not call out to anything it hasn't approved can run the scan as is.
 
-Everything is rounded into bands and tied to a random ID that links to nothing. Industry and company size are optional, and asked once. To see exactly what a run sends, run `quantum-scan config show-shared`. Details: [hardkeel.com/privacy](https://hardkeel.com/privacy/).
+Everything is rounded into bands and tied to a random ID that links to nothing. Industry and company size are optional, and asked once. To see exactly what a run sends, run `benthic config show-shared`. Details: [hardkeel.com/privacy](https://hardkeel.com/privacy/).
 
 | Command | What it does |
 | --- | --- |
-| `quantum-scan config show-shared` | Shows exactly what the last run sent, or would have sent |
-| `quantum-scan config sharing off` | Turns sharing off (or set `QUANTUM_SCAN_SHARING=off`) |
-| `QUANTUM_SCAN_SHARING=on` | Turns sharing on in a CI pipeline, where it is off by default |
-| `--offline` | Sends nothing at all (or set `QUANTUM_SCAN_OFFLINE=1`, or `quantum-scan config offline on`) |
+| `benthic config show-shared` | Shows exactly what the last run sent, or would have sent |
+| `benthic config sharing off` | Turns sharing off (or set `BENTHIC_SHARING=off`) |
+| `BENTHIC_SHARING=on` | Turns sharing on in a CI pipeline, where it is off by default |
+| `--offline` | Sends nothing at all (or set `BENTHIC_OFFLINE=1`, or `benthic config offline on`) |
 
 `DO_NOT_TRACK=1` is respected too.
 
@@ -369,7 +371,7 @@ Results drop into the security tools you already use.
 - One rule per kind of problem, with ids that stay the same from run to run, like `weak-now/md5-hash`, `quantum-vulnerable/rsa-key` or `secret/aws-access-key`.
 - Each rule carries a `security-severity` score, so code scanning sorts alerts into Critical, High, Medium and Low. Anything to fix now (weak encryption, exposed settings, leaked keys) is an error. Encryption quantum computers will break is a warning, scored Medium or lower, so it lands in the plan rather than ahead of what is broken today.
 - Rules have help text with the fix. Paths are relative to the repository root, even when you scan a subfolder, and each result has a fingerprint that survives lines moving.
-- `quantum-scan map` also writes `map.sarif.json`. Code findings point to files and lines; findings on websites, network equipment and this machine name the site, address or setting instead. GitHub code scanning only shows results tied to a file, so upload the code scan's output there.
+- `benthic map` also writes `map.sarif.json`. Code findings point to files and lines; findings on websites, network equipment and this machine name the site, address or setting instead. GitHub code scanning only shows results tied to a file, so upload the code scan's output there.
 
 **CycloneDX 1.6 CBOM** (`--cbom <file>`, or `--format cyclonedx` to print it) for Dependency-Track and other CycloneDX tools.
 
@@ -381,8 +383,8 @@ Results drop into the security tools you already use.
 **SonarQube** (`--format sonar`) in SonarQube's generic external issue format, read by SonarQube Server 10.3 and later and SonarQube Cloud. Point `sonar.externalIssuesReportPaths` at the file:
 
 ```
-quantum-scan . --offline --format sonar --output quantum-scan.sonar.json
-sonar-scanner -Dsonar.externalIssuesReportPaths=quantum-scan.sonar.json
+benthic . --offline --format sonar --output benthic.sonar.json
+sonar-scanner -Dsonar.externalIssuesReportPaths=benthic.sonar.json
 ```
 
 Each kind of problem is its own rule, with severity and impact set from ours (critical is Blocker, high is High, and so on), an effort estimate, and traced lines as secondary locations. This uses SonarQube's own import, so there's no plugin to install.
@@ -393,22 +395,22 @@ SARIF and CycloneDX output are checked against the official SARIF 2.1.0 and Cycl
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: Hard-Keel/quantum-scan-cli@v0
+- uses: Hard-Keel/benthic@v1
 - uses: github/codeql-action/upload-sarif@v3
   if: always()
   with:
     sarif_file: quantum-scan.sarif
 ```
 
-The migration report goes to the job summary. The scan runs once and the step fails with the scanner's own exit code. For pull requests from forks, set `repo-config: false` so the ignore file and policy in the change aren't used, and `ignore-file:` to point at a trusted one. Code scanning results need a public repository or GitHub Advanced Security, and the job needs `security-events: write`. A complete workflow, with a weekly scan and the encryption inventory saved as an artifact, is in [docs/examples/code-scanning.yml](docs/examples/code-scanning.yml). Nothing is sent from a pipeline unless you set `QUANTUM_SCAN_SHARING: on` in the job's `env`.
+The migration report goes to the job summary. The scan runs once and the step fails with the scanner's own exit code. For pull requests from forks, set `repo-config: false` so the ignore file and policy in the change aren't used, and `ignore-file:` to point at a trusted one. Code scanning results need a public repository or GitHub Advanced Security, and the job needs `security-events: write`. A complete workflow, with a weekly scan and the encryption inventory saved as an artifact, is in [docs/examples/code-scanning.yml](docs/examples/code-scanning.yml). Nothing is sent from a pipeline unless you set `BENTHIC_SHARING: on` in the job's `env`.
 
 ## Contributing
 
-Bug reports, false positives, rule requests and ideas are welcome as [issues](https://github.com/Hard-Keel/quantum-scan-cli/issues/new/choose). Hard Keel writes every line of the scanner, so pull requests from outside the team aren't accepted. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Bug reports, false positives, rule requests and ideas are welcome as [issues](https://github.com/Hard-Keel/benthic/issues/new/choose). Hard Keel writes every line of the scanner, so pull requests from outside the team aren't accepted. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## On every pull request
 
-[Install Hard Keel Quantum Scan on GitHub](https://github.com/apps/hard-keel-quantum-scan) to run the same checks on every pull request with nothing to set up. It comments on the pull request, posts a check result, and keeps a report link for each repository that stays current.
+[Install Hard Keel Benthic on GitHub](https://github.com/apps/hard-keel-quantum-scan) to run the same checks on every pull request with nothing to set up. It comments on the pull request, posts a check result, and keeps a report link for each repository that stays current.
 
 Built by [Hard Keel](https://hardkeel.com). Questions: contact@hardkeel.com. Security reports: security@hardkeel.com.
 

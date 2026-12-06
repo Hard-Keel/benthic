@@ -122,8 +122,8 @@ The built-in rules read Python, JavaScript and TypeScript, Go, and Java, Kotlin 
 ## Run it yourself
 
 ```
-git clone https://github.com/Hard-Keel/quantum-scan-cli
-cd quantum-scan-cli
+git clone https://github.com/Hard-Keel/benthic
+cd benthic
 npm ci
 npm run bench        # the corpus, offline, a second or two
 npm run bench:real   # the 14 repositories, needs network, a few minutes

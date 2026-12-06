@@ -4,7 +4,7 @@
 // changed, like a key size, a parameter set, a risk or the places it is used. Works on CBOMs from this
 // tool and from other tools that write CycloneDX cryptographic assets.
 //
-//   quantum-scan diff before.cbom.json after.cbom.json [--format text|json] [--fail-on added,new-risk]
+//   benthic diff before.cbom.json after.cbom.json [--format text|json] [--fail-on added,new-risk]
 // Risks that mean something to fix: a new one, or more places using it, is a step back.
 const RISKY = new Set(["weak-now", "quantum-vulnerable", "secret", "exposed", "check"]);
 function flatten(v, prefix, out) {

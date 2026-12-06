@@ -309,7 +309,7 @@ const AZURE = {
 };
 /**
  * Google Cloud profiles: the minimum TLS version is set apart, and the exact suite list depends on it, so
- * the inventory names the profile and asks for the account's own list (quantum-scan cloud reads it).
+ * the inventory names the profile and asks for the account's own list (benthic cloud reads it).
  */
 const GCP = {
     COMPATIBLE: { provider: "Google Cloud", protocols: [], suites: [], source: "Google Cloud SSL policy profiles" },

@@ -19,7 +19,7 @@ export function buildMapReport(results, ranked, version, now = new Date(), accep
     for (const f of ranked)
         ratings[f.rating ?? "low"]++;
     return {
-        tool: "hard-keel-quantum-scan",
+        tool: "hard-keel-benthic",
         version,
         createdAt: now.toISOString(),
         areas: results.map((r) => ({ area: r.area, checked: r.checked.length, skipped: r.skipped, errors: r.errors.map(({ target, kind, message }) => ({ target, kind, message })) })),
@@ -45,7 +45,7 @@ const custodyCount = (r, c) => r.cloudKeys.filter((a) => a.custody === c).length
 export const nothingChecked = (r) => !r.areas.some((a) => a.checked > 0) && !r.findings.length && !r.strengths.length;
 const NOT_GRADED = "Quantum readiness: not graded, because nothing was checked.";
 export function mapText(r) {
-    const out = ["Hard Keel Quantum Scan · encryption map", "", nothingChecked(r) ? NOT_GRADED : gradeSentence(r.score)];
+    const out = ["Hard Keel Benthic · encryption map", "", nothingChecked(r) ? NOT_GRADED : gradeSentence(r.score)];
     if (r.people)
         out.push(peopleSentence(r.people));
     if (r.areas.length)
@@ -91,7 +91,7 @@ export function mapText(r) {
             out.push(`   ${g.answer === "no" ? "No" : "Not sure"}: ${g.question}`, `      ${g.fix}`);
     }
     if (r.accepted.length) {
-        out.push("", `Accepted as known leftovers (${r.accepted.length}), from ${".quantum-scan-ignore"}; not counted in the score`);
+        out.push("", `Accepted as known leftovers (${r.accepted.length}), from ${".benthic-ignore"}; not counted in the score`);
         for (const f of r.accepted.slice(0, 10))
             out.push(`   ${f.target}  ${f.title}`);
     }
@@ -181,7 +181,7 @@ export function mapHtml(r, activity) {
             : "<p>Everything you answered is in place.</p>"}</section>`
         : "";
     const accepted = r.accepted.length
-        ? `<section><h2>Accepted as known leftovers <span class="count">${r.accepted.length}</span></h2><p class="note">Marked in .quantum-scan-ignore. Listed so nothing is hidden, but left out of the counts and the score.</p>${groupFindings(r.accepted).map((x, i) => item(x, `A.${i + 1}`)).join("")}</section>`
+        ? `<section><h2>Accepted as known leftovers <span class="count">${r.accepted.length}</span></h2><p class="note">Marked in .benthic-ignore. Listed so nothing is hidden, but left out of the counts and the score.</p>${groupFindings(r.accepted).map((x, i) => item(x, `A.${i + 1}`)).join("")}</section>`
         : "";
     const areas = r.areas
         .map((a) => {
@@ -280,7 +280,7 @@ footer{margin-top:36pt;break-inside:avoid}
 <div class="cover">
 <div class="eyebrow">Quantum readiness report</div>
 <h1>Encryption map</h1>
-<p class="sub">Prepared ${esc(longDate(r.createdAt))} with Hard Keel Quantum Scan ${esc(r.version)}</p>
+<p class="sub">Prepared ${esc(longDate(r.createdAt))} with Hard Keel Benthic ${esc(r.version)}</p>
 ${verdict}
 ${peopleVerdict}
 ${stats}
@@ -296,7 +296,7 @@ ${cloud}
 ${people}
 ${accepted}
 <section><h2>What was checked</h2><ul class="plain">${areas || "<li>Nothing this time.</li>"}</ul></section>
-<section class="about"><h2>About this report</h2><p>Quantum Scan uses look-only checks: normal connections and local settings, with no logins, changes or attack traffic. Findings are ranked by what breaks first: weak encryption that is unsafe today, then traffic that could be recorded now and decrypted later, then long-lived signatures, then everything else that uses RSA or elliptic curves.</p><p>The grade uses Hard Keel method v${esc(g.method)}, the same as a code scan. This report was created on your computer and stays there unless you share it. It names your systems, so treat it as confidential.</p></section>
+<section class="about"><h2>About this report</h2><p>Benthic uses look-only checks: normal connections and local settings, with no logins, changes or attack traffic. Findings are ranked by what breaks first: weak encryption that is unsafe today, then traffic that could be recorded now and decrypted later, then long-lived signatures, then everything else that uses RSA or elliptic curves.</p><p>The grade uses Hard Keel method v${esc(g.method)}, the same as a code scan. This report was created on your computer and stays there unless you share it. It names your systems, so treat it as confidential.</p></section>
 <details><summary>Activity log (${activity.length} entries)</summary><pre>${esc(activity.join("\n"))}</pre></details>
 <footer><span>Hard Keel · Encryption map · Confidential</span><span>hardkeel.com · contact@hardkeel.com</span></footer>
 </main></body></html>

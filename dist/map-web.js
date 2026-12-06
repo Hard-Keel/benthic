@@ -477,7 +477,7 @@ export async function checkTls(t, log, res, hs = handshake, gap = GAP_MS, probe 
             risk: modern ? "exposed" : "weak-now",
             severity: modern ? "low" : "medium",
             fix: modern
-                ? "Allow only ECDHE cipher suites for TLS 1.2. Some hosts charge for this (on Cloudflare, custom cipher suites need Advanced Certificate Manager). If you can't change it now, accept it as a known leftover in .quantum-scan-ignore."
+                ? "Allow only ECDHE cipher suites for TLS 1.2. Some hosts charge for this (on Cloudflare, custom cipher suites need Advanced Certificate Manager). If you can't change it now, accept it as a known leftover in .benthic-ignore."
                 : "Allow only ECDHE cipher suites. With static RSA, anyone who later gets the key can read every recorded session.",
         });
     }
@@ -508,7 +508,7 @@ export function parseKexInit(packet) {
         return null;
     }
 }
-export const CLIENT_BANNER = "SSH-2.0-HardKeelQuantumScan_1.0";
+export const CLIENT_BANNER = "SSH-2.0-HardKeelBenthic_1.0";
 /** Reads the server's banner and the settings it announces, then hangs up. No keys are exchanged and no login is tried. */
 export function sshKexInit(host, port) {
     return new Promise((resolveP) => {

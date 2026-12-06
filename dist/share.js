@@ -2,7 +2,7 @@
 // Copyright 2026 Hard Keel (https://hardkeel.com)
 // Builds and sends the anonymized summary of a run. Counts are rounded into bands and every name is
 // checked against a fixed list, so nothing taken from the scanned code or systems can reach us.
-// What is sent is exactly what buildPayload returns; `quantum-scan config show-shared` prints it.
+// What is sent is exactly what buildPayload returns; `benthic config show-shared` prints it.
 import { ALGORITHMS } from "./rules.js";
 /** Whether this run is in an automated pipeline: GitHub Actions, or any CI system that sets CI. */
 export function inCi(env = process.env) {
@@ -95,7 +95,7 @@ export async function sendPayload(p, url = SHARE_URL, timeoutMs = 3000) {
     try {
         const res = await fetch(url, {
             method: "POST",
-            headers: { "content-type": "application/json", "user-agent": `hardkeel-quantum-scan/${p.tool}` },
+            headers: { "content-type": "application/json", "user-agent": `hardkeel-benthic/${p.tool}` },
             body: JSON.stringify(p),
             signal: AbortSignal.timeout(timeoutMs),
         });

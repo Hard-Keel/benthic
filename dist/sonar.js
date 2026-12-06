@@ -4,15 +4,15 @@
 // and later, SonarQube Cloud), read with sonar.externalIssuesReportPaths. Each kind of problem is a
 // rule, with both the older type and severity and the newer impacts, so it shows in either mode.
 //
-//   quantum-scan . --format sonar --output quantum-scan-sonar.json
-//   sonar-scanner -Dsonar.externalIssuesReportPaths=quantum-scan-sonar.json
+//   benthic . --format sonar --output benthic-sonar.json
+//   sonar-scanner -Dsonar.externalIssuesReportPaths=benthic-sonar.json
 //
 // Paths are relative to the scanned folder (or to the repository root when that is above it), so run
 // the scan from the folder Sonar uses as sonar.projectBaseDir.
 import { violationLabel } from "./policy.js";
 import { ruleId } from "./sarif.js";
 import { shortLabel } from "./report.js";
-const ENGINE = "hard-keel-quantum-scan";
+const ENGINE = "hard-keel-benthic";
 const SEVERITY = {
     critical: { old: "BLOCKER", impact: "BLOCKER" },
     high: { old: "CRITICAL", impact: "HIGH" },
@@ -69,7 +69,7 @@ export function buildSonar(findings, opts = {}) {
             rules.set(id, {
                 id,
                 name: "Not allowed by your encryption policy",
-                description: "An algorithm or key size that your .quantum-scan.yml rules out. It doesn't change the grade.",
+                description: "An algorithm or key size that your .benthic.yml rules out. It doesn't change the grade.",
                 engineId: ENGINE,
                 cleanCodeAttribute: "LAWFUL",
                 type: "VULNERABILITY",

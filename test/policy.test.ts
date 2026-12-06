@@ -118,7 +118,7 @@ test("SonarQube output follows the generic external issue format", () => {
   assert.equal(out.rules.length, 3);
   for (const r of out.rules) {
     assert.deepEqual(Object.keys(r).sort(), ["cleanCodeAttribute", "description", "engineId", "id", "impacts", "name", "severity", "type"]);
-    assert.equal(r.engineId, "hard-keel-quantum-scan");
+    assert.equal(r.engineId, "hard-keel-benthic");
   }
   assert.deepEqual(out.issues[0].primaryLocation, { message: "RSA-1024 is weak today. Move to ML-DSA.", filePath: "services/api/src/a.py", textRange: { startLine: 3 } });
   assert.deepEqual(out.issues[0].secondaryLocations, [{ message: "KEY_BITS = 1024", filePath: "services/api/src/settings.py", textRange: { startLine: 1 } }]);

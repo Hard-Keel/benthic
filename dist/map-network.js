@@ -130,7 +130,7 @@ export function classify(text, ports) {
 }
 const SETUP_PAGE = /setup wizard|first[- ]?time setup|initial (setup|configuration)|quick setup|getting started|welcome to (the )?setup|create (an )?admin|set (the |an )?admin(istrator)? password|device activation|activate (your )?device|out of box/i;
 const VENDOR_CERT = /ubiquiti|unifi|fortinet|fortigate|sonicwall|synology|qnap|hikvision|dahua|tp-?link|netgear|linksys|asus|d-link|zyxel|draytek|mikrotik|pfsense|opnsense|cisco|aruba|meraki|juniper|hewlett|\bhp\b|brother|epson|canon|xerox|ricoh|kyocera|lexmark|axis|router|default|localhost|self-?signed|example/i;
-const UA = "HardKeelQuantumScan/1 (look-only; https://hardkeel.com/quantum-scan/)";
+const UA = "HardKeelBenthic/1 (look-only; https://hardkeel.com/quantum-scan/)";
 function readBody(res, max = 65536) {
     return new Promise((resolve) => {
         let buf = "";

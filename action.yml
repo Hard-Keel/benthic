@@ -1,4 +1,4 @@
-name: Hard Keel Quantum Scan
+name: Hard Keel Benthic
 description: Find encryption quantum computers will break, weak encryption, exposed infrastructure settings and leaked keys, and write an encryption inventory.
 author: Hard Keel
 branding:
@@ -21,7 +21,7 @@ inputs:
     description: Where to write the migration report (Markdown)
     default: quantum-scan-report.md
   repo-config:
-    description: "Read .quantum-scan-ignore and the policy file from the scanned folder. Set to false for pull requests from people you don't know, so a change can't hide its own findings."
+    description: "Read .benthic-ignore and the policy file from the scanned folder. Set to false for pull requests from people you don't know, so a change can't hide its own findings."
     default: "true"
   ignore-file:
     description: A trusted ignore file to use instead, for example one kept outside the scanned code

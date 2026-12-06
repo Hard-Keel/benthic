@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: PolyForm-Shield-1.0.0
 // Copyright 2026 Hard Keel (https://hardkeel.com)
-// Hard Keel Quantum Scan, command line.
+// Hard Keel Benthic, command line.
 // Finds encryption quantum computers will break, weak encryption, exposed infrastructure settings
 // and leaked keys in a folder,
 // and writes an encryption inventory (CycloneDX CBOM) and a migration report.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { walkFolder } from "./walk.js";
 import { buildCbom } from "./cbom.js";
 import { evidenceCommand } from "./evidence-cli.js";
@@ -16,9 +16,9 @@ import { buildSarif } from "./sarif.js";
 import { scanFiles } from "./scan.js";
 import { badgeSvg } from "./badge.js";
 import { gradeSentence, readinessScore } from "./score.js";
-import { applyIgnore, IGNORE_FILE, parseIgnore } from "./ignore.js";
+import { applyIgnore, ignoreFileIn, parseIgnore } from "./ignore.js";
 import { ActivityLog } from "./map-activity.js";
-import { parseScope, runMap, SCOPE_FILE } from "./map-run.js";
+import { OLD_SCOPE_FILE, parseScope, runMap, SCOPE_FILE } from "./map-run.js";
 import { checkProof, parseTarget, proofRecord, publicLookup } from "./map-web.js";
 import { inventoryCautions, inventoryCounts } from "./inventory.js";
 import { pqcReliance, relianceLine } from "./agility.js";
@@ -38,9 +38,9 @@ import { rank, toFinding } from "./map-rank.js";
 import { buildMapReport, mapHtml, mapText } from "./map-report.js";
 import { buildMapSarif } from "./map-sarif.js";
 import { folderKey, INDUSTRIES, loadSettings, saveSettings, settingsPath, sharingState, showNoticeIfNeeded, SIZES } from "./share-config.js";
-export const VERSION = "0.8.0";
+export const VERSION = "1.0.0";
 const APP_URL = "https://github.com/apps/hard-keel-quantum-scan";
-const HELP = `Hard Keel Quantum Scan ${VERSION}
+const HELP = `Hard Keel Benthic ${VERSION}
 
 Finds encryption quantum computers will break, weak encryption, exposed settings and
 leaked keys or passwords in your code and infrastructure config (Terraform, CloudFormation,
@@ -48,21 +48,21 @@ Kubernetes, Dockerfiles, nginx and Apache). Writes an encryption inventory and a
 migration report.
 
 Usage:
-  quantum-scan [folder] [options]   Scan code and infrastructure config
-  quantum-scan map [options]        Security map: code, websites, your network and
+  benthic [folder] [options]   Scan code and infrastructure config
+  benthic map [options]        Security map: code, websites, your network and
                                     equipment, this machine and cloud accounts, asking
                                     before each area
-  quantum-scan cloud --provider <aws|azure|gcp>
+  benthic cloud --provider <aws|azure|gcp>
                                     Live cloud accounts: key service keys, certificates
                                     and TLS policies, read-only, with your own sign-in
-  quantum-scan prove <domain>       Show the DNS record that proves a domain is yours
-  quantum-scan hosts <domain>       List hostnames under a domain from public certificate
+  benthic prove <domain>       Show the DNS record that proves a domain is yours
+  benthic hosts <domain>       List hostnames under a domain from public certificate
                                     logs, to check with map (--all, --json)
-  quantum-scan tls <host[:port]>... Quick check of sites you name: does TLS offer quantum-safe
+  benthic tls <host[:port]>... Quick check of sites you name: does TLS offer quantum-safe
                                     hybrid key exchange, and what key signs the certificate.
                                     ssh://host checks SSH key exchange the same way
                                     (--format json|cyclonedx, --cbom <file>, --require-pq)
-  quantum-scan image <image>        Scan a container image: pulled read-only from its registry
+  benthic image <image>        Scan a container image: pulled read-only from its registry
                                     (nginx:1.27, ghcr.io/org/app@sha256:...) with the docker or
                                     podman login already on this machine, or saved to a file or
                                     folder (docker save, podman save, an OCI layout, or an
@@ -70,15 +70,15 @@ Usage:
                                     programs with encryption built in and Java keystores. Takes
                                     the same options as a folder scan, plus --platform os/arch
                                     and --no-cache (layers are cached by digest)
-  quantum-scan diff <before> <after> Compare two encryption inventories (CycloneDX CBOMs):
+  benthic diff <before> <after> Compare two encryption inventories (CycloneDX CBOMs):
                                     what was added, removed or changed (--format json,
                                     --fail-on added,removed,changed,new-risk)
-  quantum-scan evidence [folder]    Cryptographic inventory for a compliance review (PCI DSS
+  benthic evidence [folder]    Cryptographic inventory for a compliance review (PCI DSS
                                     12.3.3): every protocol, cipher suite and algorithm in use,
                                     by system, with purpose, viability, a review record and
                                     hashes. --scope <file> names systems and hosts to check
-                                    live; quantum-scan evidence --help for the rest
-  quantum-scan config <setting>     Sharing, offline mode, industry and size
+                                    live; benthic evidence --help for the rest
+  benthic config <setting>     Sharing, offline mode, industry and size
 
 Options:
   --format <text|json|sarif|cyclonedx|sonar>
@@ -98,10 +98,10 @@ Options:
                                stops the scan with exit code 2
   --policy <file>              Your encryption policy in YAML: algorithms not allowed,
                                smallest key sizes, exceptions, severities (default:
-                               .quantum-scan.yml in the scanned folder, if there is one)
+                               .benthic.yml in the scanned folder, if there is one)
   --ignore-file <file>         Read what to ignore from this file instead of the
-                               .quantum-scan-ignore in the scanned folder
-  --no-repo-config             Don't read .quantum-scan-ignore or .quantum-scan.yml from
+                               .benthic-ignore in the scanned folder
+  --no-repo-config             Don't read .benthic-ignore or .benthic.yml from
                                the scanned folder. Use it on pull requests from people you
                                don't know, since those files arrive with the change
   --profile cnsa2              Also list what NSA's CNSA 2.0 suite doesn't allow, like
@@ -114,8 +114,8 @@ Options:
   --help                       Print this help
 
 Map options:
-  --scope <file>               Use saved answers (quantum-scan.scope.json) instead of asking
-  --out <folder>               Where to write the map (default: quantum-scan-map)
+  --scope <file>               Use saved answers (benthic.scope.json) instead of asking
+  --out <folder>               Where to write the map (default: benthic-map)
   --fail-on broken             Exit with 1 when anything is broken now
 
 Cloud options:
@@ -131,12 +131,12 @@ Cloud options:
   call only lists or reads settings; nothing is changed, and credentials never leave it.
 
 Config:
-  quantum-scan config show                Current settings
-  quantum-scan config show-shared         Exactly what the last run sent, or would have sent
-  quantum-scan config sharing on|off      Anonymized sharing (on by default)
-  quantum-scan config offline on|off      Send nothing at all, ever
-  quantum-scan config industry <name>     Optional. ${INDUSTRIES.join(", ")}, or none
-  quantum-scan config size <band>         Optional. ${SIZES.join(", ")}, or none
+  benthic config show                Current settings
+  benthic config show-shared         Exactly what the last run sent, or would have sent
+  benthic config sharing on|off      Anonymized sharing (on by default)
+  benthic config offline on|off      Send nothing at all, ever
+  benthic config industry <name>     Optional. ${INDUSTRIES.join(", ")}, or none
+  benthic config size <band>         Optional. ${SIZES.join(", ")}, or none
 
 Sharing: unless you turn it off, each run sends an anonymized summary: rounded counts of
 which checks fired and which encryption types were found. Never code, keys, server
@@ -163,7 +163,7 @@ export function parseArgs(argv) {
         if (FLAGS.has(k))
             opts[k] = true;
         else if (!VALUE_OPTIONS.has(k))
-            return { opts, dir: rest[0] ?? ".", error: `Unknown option --${k}. Run quantum-scan --help for the list.` };
+            return { opts, dir: rest[0] ?? ".", error: `Unknown option --${k}. Run benthic --help for the list.` };
         else if (v !== undefined)
             opts[k] = v;
         else if (i + 1 < argv.length && !argv[i + 1].startsWith("--"))
@@ -206,7 +206,7 @@ export function suppressedLine(s) {
     return `Hidden by ${s.file}: ${s.count} finding${s.count === 1 ? "" : "s"}${s.secrets ? `, including ${s.secrets} leaked key${s.secrets === 1 ? "" : "s"} or password${s.secrets === 1 ? "" : "s"}` : ""}. Review changes to that file the way you review code.`;
 }
 function textReport(findings, filesScanned, quiet, score, inventory = [], libraries = [], pqc = [], suppressed) {
-    const out = [`Hard Keel Quantum Scan · ${filesScanned} file${filesScanned === 1 ? "" : "s"} scanned`, "", gradeSentence(score), ""];
+    const out = [`Hard Keel Benthic · ${filesScanned} file${filesScanned === 1 ? "" : "s"} scanned`, "", gradeSentence(score), ""];
     if (suppressed?.count)
         out.push(suppressedLine(suppressed), "");
     if (!findings.length) {
@@ -329,14 +329,14 @@ export function scanCommand(argv, image) {
     }
     const { filesScanned, pqc } = scanned;
     // An image's own files are what's being checked, so an ignore file inside it doesn't count.
-    const ignorePath = str("ignore-file") ?? (repoConfig && !image ? join(dir, IGNORE_FILE) : undefined);
+    const ignorePath = str("ignore-file") ?? (repoConfig && !image ? ignoreFileIn(dir, existsSync) : undefined);
     if (str("ignore-file") && !existsSync(str("ignore-file"))) {
         console.error(`Can't read the ignore file ${str("ignore-file")}.`);
         return { code: 2 };
     }
     const { kept: findings, ignored } = applyIgnore(scanned.findings, ignorePath && existsSync(ignorePath) ? parseIgnore(readFileSync(ignorePath, "utf8")) : []);
     const hiddenCount = Object.values(ignored).reduce((a, b) => a + b, 0);
-    const suppressed = hiddenCount && ignorePath ? { file: str("ignore-file") ?? IGNORE_FILE, count: hiddenCount, secrets: scanned.findings.filter((f) => f.kind === "secret").length - findings.filter((f) => f.kind === "secret").length, rules: ignored } : undefined;
+    const suppressed = hiddenCount && ignorePath ? { file: str("ignore-file") ?? basename(ignorePath), count: hiddenCount, secrets: scanned.findings.filter((f) => f.kind === "secret").length - findings.filter((f) => f.kind === "secret").length, rules: ignored } : undefined;
     if (suppressed && format !== "text")
         console.error(suppressedLine(suppressed));
     const score = readinessScore(findings, pqc);
@@ -358,7 +358,7 @@ export function scanCommand(argv, image) {
         return { code: 2 };
     }
     const profile = profileName ? checkProfile(profileName, findings, scanned.inventory) : undefined;
-    // Your own policy: --policy, or .quantum-scan.yml at the top of the folder.
+    // Your own policy: --policy, or .benthic.yml at the top of the folder.
     let policy;
     const policyPath = str("policy") ?? (image || !repoConfig ? undefined : POLICY_FILES.map((n) => join(dir, n)).find((p) => existsSync(p)));
     if (policyPath) {
@@ -393,7 +393,7 @@ export function scanCommand(argv, image) {
         writeFileSync(reportPath, migrationReportMarkdown(repo, findings, new Date().toISOString().slice(0, 10), score, undefined, suppressed ? suppressedLine(suppressed) : undefined) + "\n");
     let body;
     if (format === "json")
-        body = JSON.stringify({ tool: "hard-keel-quantum-scan", version: VERSION, filesScanned, score, findings, inventory: scanned.inventory, protocols: scanned.protocols ?? [], libraries: scanned.libraries ?? [], ...pqcRelianceField(pqcReliance(pqc, scanned.inventory)), ...(diff ? { baseline: diff } : {}), ...(profile ? { profile } : {}), ...(policyResult ? { policy: policyResult } : {}), ...(image ? { image: image.summary } : {}), ...(suppressed ? { suppressed } : {}) }, null, 2);
+        body = JSON.stringify({ tool: "hard-keel-benthic", version: VERSION, filesScanned, score, findings, inventory: scanned.inventory, protocols: scanned.protocols ?? [], libraries: scanned.libraries ?? [], ...pqcRelianceField(pqcReliance(pqc, scanned.inventory)), ...(diff ? { baseline: diff } : {}), ...(profile ? { profile } : {}), ...(policyResult ? { policy: policyResult } : {}), ...(image ? { image: image.summary } : {}), ...(suppressed ? { suppressed } : {}) }, null, 2);
     else if (format === "sarif")
         body = JSON.stringify(buildSarif(findings, VERSION, { uriPrefix: image ? "" : repoPrefix(dir), policy: policyResult?.violations, suppressed }), null, 2);
     else if (format === "sonar")
@@ -488,7 +488,7 @@ function configCommand(args, s) {
     else if (what === "size" && value && (value === "none" || SIZES.includes(value)))
         s.size = value === "none" ? undefined : value;
     else {
-        console.error("Unknown setting. Run quantum-scan --help for the list.");
+        console.error("Unknown setting. Run benthic --help for the list.");
         return 2;
     }
     s.profileAsked = true;
@@ -499,10 +499,11 @@ function configCommand(args, s) {
 async function proveCommand(domain, s) {
     const p = domain ? parseTarget(domain) : { error: "missing domain" };
     if ("error" in p) {
-        console.error("Usage: quantum-scan prove <domain>, for example quantum-scan prove example.com");
+        console.error("Usage: benthic prove <domain>, for example benthic prove example.com");
         return 2;
     }
-    const scope = existsSync(SCOPE_FILE) ? parseScope(readFileSync(SCOPE_FILE, "utf8")) : null;
+    const scopeFile = [SCOPE_FILE, OLD_SCOPE_FILE].find((f) => existsSync(f));
+    const scope = scopeFile ? parseScope(readFileSync(scopeFile, "utf8")) : null;
     const token = scope && !("error" in scope) && scope.ownershipToken ? scope.ownershipToken : s.ownershipToken;
     const r = proofRecord(p.host, token);
     console.log(`To prove you own ${p.host}, add this DNS record:\n\n  Name:  ${r.name}\n  Type:  TXT\n  Value: ${r.value}\n\nIt covers ${p.host} and everything under it. It only allows look-only checks from this machine${scope && !("error" in scope) && scope.ownershipToken ? " and anyone using this scope file" : ""}.`);
@@ -524,7 +525,7 @@ export async function hostsCommand(args, s, fetchFn) {
     }
     const domain = ctDomain(dir);
     if (!domain) {
-        console.error("Usage: quantum-scan hosts <domain> [--all] [--json], for example quantum-scan hosts example.com");
+        console.error("Usage: benthic hosts <domain> [--all] [--json], for example benthic hosts example.com");
         return 2;
     }
     if (sharingState(s, { offline: Boolean(opts.offline) }) === "offline") {
@@ -553,7 +554,7 @@ export function cloudScopeFromArgs(opts) {
     const asked = (str("provider") ?? "").split(",").map((p) => p.trim().toLowerCase()).filter(Boolean);
     const bad = asked.filter((p) => !PROVIDERS.includes(p));
     if (!asked.length || bad.length)
-        return { error: `${bad.length ? `Unknown provider ${bad.join(", ")}. ` : ""}Name one or more with --provider: aws, azure or gcp. For example: quantum-scan cloud --provider aws` };
+        return { error: `${bad.length ? `Unknown provider ${bad.join(", ")}. ` : ""}Name one or more with --provider: aws, azure or gcp. For example: benthic cloud --provider aws` };
     const providers = [...new Set(asked)];
     const scope = {};
     for (const [flag, re] of [["profile", PROFILE], ["region", REGION], ["subscription", SUBSCRIPTION], ["project", PROJECT], ["location", LOCATION]]) {
@@ -569,7 +570,7 @@ export function cloudScopeFromArgs(opts) {
         scope.gcp = { ...(csv(str("project"), PROJECT).length ? { projects: csv(str("project"), PROJECT) } : {}), ...(csv(str("location"), LOCATION).length ? { locations: csv(str("location"), LOCATION) } : {}) };
     return { scope, providers };
 }
-const CLOUD_COVERAGE = "This report lists what the scanner read from the cloud accounts named above: keys in the provider's key service, certificates and certificate authorities, TLS settings on load balancers, CDNs, APIs, apps and file transfer servers, and whether databases, caches, storage and file systems require encryption. It does not read the data itself, your code or your servers. Run quantum-scan on your code and quantum-scan map for websites, networks and machines.";
+const CLOUD_COVERAGE = "This report lists what the scanner read from the cloud accounts named above: keys in the provider's key service, certificates and certificate authorities, TLS settings on load balancers, CDNs, APIs, apps and file transfer servers, and whether databases, caches, storage and file systems require encryption. It does not read the data itself, your code or your servers. Run benthic on your code and benthic map for websites, networks and machines.";
 /** Live cloud accounts, read-only. Returns its exit code and the counts the anonymized summary may use. */
 export async function cloudCommand(argv, runner) {
     const { opts, error } = parseArgs(argv);
@@ -620,12 +621,12 @@ export async function cloudCommand(argv, runner) {
     else if (format === "cyclonedx" || format === "cbom")
         body = cbom();
     else {
-        const text = mapText(report).replace("Hard Keel Quantum Scan · encryption map", "Hard Keel Quantum Scan · cloud accounts");
+        const text = mapText(report).replace("Hard Keel Benthic · encryption map", "Hard Keel Benthic · cloud accounts");
         const lines = text.split("\n");
         if (cloud.notes.length)
             lines.splice(1, 0, "", ...cloud.notes.map((n) => `Checked ${n}`));
         lines.push("", `Read-only: ${log.entries.length} list, describe, get or show call${log.entries.length === 1 ? "" : "s"}. Nothing was changed.`);
-        lines.push("Key exchange and certificates on each website are also worth a live check: quantum-scan map tests the real handshake.");
+        lines.push("Key exchange and certificates on each website are also worth a live check: benthic map tests the real handshake.");
         body = lines.join("\n");
     }
     const outPath = str("output");
@@ -656,7 +657,7 @@ export async function cloudCommand(argv, runner) {
 }
 /** Entry point: subcommands, the first-run notice and the anonymized summary. */
 /**
- * quantum-scan tls: two handshakes per host the person typed, like a browser makes, or one SSH banner
+ * benthic tls: two handshakes per host the person typed, like a browser makes, or one SSH banner
  * exchange for ssh:// hosts. Sends nothing to Hard Keel.
  * Exit 1 with --require-pq when a host offers no hybrid ML-KEM key exchange; 2 when none could be reached.
  */
@@ -673,7 +674,7 @@ export async function tlsCommand(args, hs, ssh) {
             opts[a.slice(2).split("=")[0]] = a.includes("=") ? a.split("=").slice(1).join("=") : (args[++i] ?? "");
     }
     if (opts.help || !rest.length) {
-        process.stdout.write("Usage: quantum-scan tls <host[:port] | ssh://host[:port]>... [--format text|json|cyclonedx] [--output <file>] [--cbom <file>] [--require-pq]\n");
+        process.stdout.write("Usage: benthic tls <host[:port] | ssh://host[:port]>... [--format text|json|cyclonedx] [--output <file>] [--cbom <file>] [--require-pq]\n");
         return opts.help ? 0 : 2;
     }
     const { targets, errors } = tlsTargets(rest);
@@ -704,7 +705,7 @@ export async function tlsCommand(args, hs, ssh) {
         return 1;
     return 0;
 }
-/** quantum-scan diff <before> <after>: two encryption inventories, compared. */
+/** benthic diff <before> <after>: two encryption inventories, compared. */
 export function diffCommand(args) {
     const { opts, error } = parseArgs(args);
     if (error) {
@@ -713,7 +714,7 @@ export function diffCommand(args) {
     }
     const files = args.filter((a, i) => !a.startsWith("--") && !(i > 0 && /^--(format|output|fail-on)$/.test(args[i - 1])));
     if (opts.help || files.length !== 2) {
-        console.error("Usage: quantum-scan diff <before.cbom.json> <after.cbom.json> [--format text|json] [--output <file>] [--fail-on added,removed,changed,new-risk]");
+        console.error("Usage: benthic diff <before.cbom.json> <after.cbom.json> [--format text|json] [--output <file>] [--fail-on added,removed,changed,new-risk]");
         return opts.help ? 0 : 2;
     }
     let before, after;
@@ -732,7 +733,7 @@ export function diffCommand(args) {
         console.error(`Unknown --format "${format}". Use text or json.`);
         return 2;
     }
-    const body = format === "json" ? JSON.stringify({ tool: "hard-keel-quantum-scan", version: VERSION, ...d, newRisk: risk }, null, 2) : cbomDiffText(d) + (risk.length ? `\n\nSteps back (new or more places, with a risk to fix): ${risk.join(", ")}` : "");
+    const body = format === "json" ? JSON.stringify({ tool: "hard-keel-benthic", version: VERSION, ...d, newRisk: risk }, null, 2) : cbomDiffText(d) + (risk.length ? `\n\nSteps back (new or more places, with a risk to fix): ${risk.join(", ")}` : "");
     if (typeof opts.output === "string" && opts.output)
         writeFileSync(opts.output, body + "\n");
     else
@@ -784,7 +785,7 @@ export async function run(argv, deps = {}) {
         }
         const out = await runMap({
             scopePath: str("scope"),
-            outDir: str("out") ?? "quantum-scan-map",
+            outDir: str("out") ?? "benthic-map",
             cwd: process.cwd(),
             version: VERSION,
             settings: s,
@@ -825,7 +826,7 @@ export async function run(argv, deps = {}) {
     return r.code;
 }
 const invoked = process.argv[1] ?? "";
-if (/cli\.(ts|js)$/.test(invoked) || invoked.endsWith("quantum-scan")) {
+if (/cli\.(ts|js)$/.test(invoked) || /(benthic|quantum-scan)$/.test(invoked)) {
     run(process.argv.slice(2)).then((code) => (process.exitCode = code), (e) => {
         console.error(e instanceof Error ? e.message : e);
         process.exitCode = 2;

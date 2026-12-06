@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: PolyForm-Shield-1.0.0
 // Copyright 2026 Hard Keel (https://hardkeel.com)
-// quantum-scan map: asks before each area, runs only what was approved, and writes the encryption map.
+// benthic map: asks before each area, runs only what was approved, and writes the encryption map.
 // Unattended runs use a scope file, which records what was approved. Nothing outside it is touched.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline/promises";
-import { applyIgnore, applyIgnoreTargets, IGNORE_FILE, parseIgnore } from "./ignore.ts";
+import { applyIgnore, applyIgnoreTargets, ignoreFileIn, parseIgnore } from "./ignore.ts";
 import { buildCbom } from "./cbom.ts";
 import { buildMapSarif } from "./map-sarif.ts";
 import { ActivityLog } from "./map-activity.ts";
@@ -27,7 +27,9 @@ import type { AreaName, ErrorKind, RunFacts } from "./share.ts";
 import { INDUSTRIES, SIZES, type Industry, type Settings, type Size } from "./share-config.ts";
 import { walkFolder } from "./walk.ts";
 
-export const SCOPE_FILE = "quantum-scan.scope.json";
+export const SCOPE_FILE = "benthic.scope.json";
+/** The saved answers' name before the scanner was called Benthic. Still read by prove. */
+export const OLD_SCOPE_FILE = "quantum-scan.scope.json";
 
 export interface Scope {
   version: 1;
@@ -236,7 +238,7 @@ export async function runMap(o: MapOptions): Promise<MapOutcome> {
       p.close();
     }
   } else {
-    write(`quantum-scan map asks before each area. Run it in a terminal, or pass --scope ${SCOPE_FILE} for unattended runs.\n`);
+    write(`benthic map asks before each area. Run it in a terminal, or pass --scope ${SCOPE_FILE} for unattended runs.\n`);
     return { code: 2 };
   }
 
@@ -269,7 +271,7 @@ export async function runMap(o: MapOptions): Promise<MapOutcome> {
         const { findings, pqc, filesScanned, inventory: inv } = scanFiles(walked.files);
         inventory.push(...inv);
         for (const f of walked.files) for (const a of cloudKeyAdvice(f.path, f.content)) cloudKeys.push({ ...a, target: `${folder}/${a.target}`.replace(/^\.\//, "") });
-        const ign = join(dir, IGNORE_FILE);
+        const ign = ignoreFileIn(dir, existsSync);
         const { kept, ignored: ig } = applyIgnore(findings, existsSync(ign) ? parseIgnore(readFileSync(ign, "utf8")) : []);
         for (const [k, n] of Object.entries(ig)) ignored[k] = (ignored[k] ?? 0) + n;
         res.findings.push(...kept.map(fromCodeFinding));
@@ -311,8 +313,8 @@ export async function runMap(o: MapOptions): Promise<MapOutcome> {
     inventory.push(...c.inventory);
   }
 
-  // Known leftovers the person accepted in .quantum-scan-ignore (websites and this machine; code was handled per folder).
-  const ignorePath = join(o.cwd, IGNORE_FILE);
+  // Known leftovers the person accepted in .benthic-ignore (websites and this machine; code was handled per folder).
+  const ignorePath = ignoreFileIn(o.cwd, existsSync);
   const entries = existsSync(ignorePath) ? parseIgnore(readFileSync(ignorePath, "utf8")) : [];
   const accepted: MapFinding[] = [];
   for (const r of results) {

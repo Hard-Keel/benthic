@@ -483,9 +483,11 @@ export async function applyLayer(fs: ImageFS, stream: AsyncIterable<Buffer>): Pr
  * bytes were checked against their digest are written.
  */
 export function layerCacheDir(): string {
-  if (process.env.QUANTUM_SCAN_CACHE) return process.env.QUANTUM_SCAN_CACHE;
+  // QUANTUM_SCAN_CACHE is the name from before the scanner was called Benthic.
+  const set = process.env.BENTHIC_CACHE || process.env.QUANTUM_SCAN_CACHE;
+  if (set) return set;
   const base = osPlatform() === "win32" ? process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local") : process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache");
-  return join(base, "hard-keel-quantum-scan", "layers");
+  return join(base, "hard-keel-benthic", "layers");
 }
 
 /**
@@ -737,7 +739,7 @@ export async function loadImage(input: string, cache?: LayerCacheOptions): Promi
   try {
     if (isGzipFile(input)) {
       // A compressed archive can't be read out of order, so unpack it once.
-      tmp = mkdtempSync(join(tmpdir(), "quantum-scan-image-"));
+      tmp = mkdtempSync(join(tmpdir(), "benthic-image-"));
       file = join(tmp, "image.tar");
       const out = createWriteStream(file);
       await new Promise<void>((resolve, reject) => {

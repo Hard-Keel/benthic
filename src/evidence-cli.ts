@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Shield-1.0.0
 // Copyright 2026 Hard Keel (https://hardkeel.com)
-// quantum-scan evidence: the folder scan, live TLS and SSH checks of the hosts the scope names, and a
+// benthic evidence: the folder scan, live TLS and SSH checks of the hosts the scope names, and a
 // saved cloud check, written as one cryptographic inventory for a compliance review. Sends nothing to
 // Hard Keel.
 
@@ -12,7 +12,7 @@ import { liveSsh, liveTarget, liveTls, type LiveDeps, type LiveResult } from "./
 import { buildEvidence, evidenceCsv, evidenceMarkdown, gitState, manifest, parseScope, RULES_UPDATED, rulesDigest, ScopeError, sha256, type Scope } from "./evidence.ts";
 import { MAX_TLS_TARGETS } from "./tls-check.ts";
 
-export const EVIDENCE_HELP = `Usage: quantum-scan evidence [folder] [options]
+export const EVIDENCE_HELP = `Usage: benthic evidence [folder] [options]
 
 Writes a cryptographic inventory for a compliance review (PCI DSS 12.3.3 and the like):
 every protocol, cipher suite and algorithm in use, strong ones included, with purpose,
@@ -23,7 +23,7 @@ Options:
   --scope <file>      Which folders, hosts and cloud targets belong to which system, and
                       whether each handles cardholder data (JSON or YAML). Never read from
                       the scanned folder by itself. Without it, everything counts as in scope
-  --cloud <file>      A saved "quantum-scan cloud --format json" result to include
+  --cloud <file>      A saved "benthic cloud --format json" result to include
   --baseline <file>   crypto-inventory.json from the last review, to list what changed
   --out <folder>      Where to write the pack (default: crypto-inventory)
   --name <name>       Title for the pack (default: the scope's name or the folder)
@@ -59,7 +59,7 @@ export async function evidenceCommand(argv: string[], version: string, deps: Liv
     const k = eq < 0 ? a.slice(2) : a.slice(2, eq);
     if (FLAGS.has(k)) opts[k] = true;
     else if (!VALUES.has(k)) {
-      console.error(`Unknown option --${k}. Run quantum-scan evidence --help for the list.`);
+      console.error(`Unknown option --${k}. Run benthic evidence --help for the list.`);
       return 2;
     } else if (eq >= 0) opts[k] = a.slice(eq + 1);
     else if (i + 1 < argv.length && !argv[i + 1].startsWith("--")) opts[k] = argv[++i];
@@ -123,7 +123,7 @@ export async function evidenceCommand(argv: string[], version: string, deps: Liv
     try {
       cloud = JSON.parse(t);
     } catch {
-      console.error(`${str("cloud")} isn't JSON. Save it with quantum-scan cloud --format json --output <file>.`);
+      console.error(`${str("cloud")} isn't JSON. Save it with benthic cloud --format json --output <file>.`);
       return 2;
     }
     cloudText = t;
@@ -143,7 +143,7 @@ export async function evidenceCommand(argv: string[], version: string, deps: Liv
   }
 
   // The scope decides what's in, so nothing in the scanned folder can quietly hide a finding:
-  // .quantum-scan-ignore and .quantum-scan.yml are not read here.
+  // .benthic-ignore and .benthic.yml are not read here.
   let files;
   try {
     files = walkFolder(dir).files;
@@ -189,7 +189,7 @@ export async function evidenceCommand(argv: string[], version: string, deps: Liv
       previous,
       title,
       provenance: {
-        tool: "Hard Keel Quantum Scan",
+        tool: "Hard Keel Benthic",
         version,
         rulesUpdated: RULES_UPDATED,
         rulesDigest: rulesDigest(),
@@ -201,7 +201,7 @@ export async function evidenceCommand(argv: string[], version: string, deps: Liv
         liveHosts,
         handshakes,
         createdAt: new Date().toISOString(),
-        command: ["quantum-scan", "evidence", ...argv].map(quote).join(" "),
+        command: ["benthic", "evidence", ...argv].map(quote).join(" "),
       },
     });
   } catch (e) {

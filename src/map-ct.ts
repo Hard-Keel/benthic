@@ -3,7 +3,7 @@
 // Hostnames under a domain, from public Certificate Transparency logs (via crt.sh).
 // Every public certificate is logged, so this finds names people forget: old APIs, staging
 // sites, a vendor's portal on your domain. It reads a public log only. It never contacts any
-// of the hosts it finds; checking them still needs the domain proved and quantum-scan map.
+// of the hosts it finds; checking them still needs the domain proved and benthic map.
 
 import { MAX_WEB_TARGETS } from "./map-web.ts";
 
@@ -69,7 +69,7 @@ export async function lookupCt(domain: string, version: string, fetchFn: CtFetch
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs);
   try {
-    const res = await fetchFn(ctUrl(domain), { headers: { accept: "application/json", "user-agent": `hardkeel-quantum-scan/${version}` }, signal: ctl.signal });
+    const res = await fetchFn(ctUrl(domain), { headers: { accept: "application/json", "user-agent": `hardkeel-benthic/${version}` }, signal: ctl.signal });
     if (!res.ok) return { error: `crt.sh answered ${res.status}. It's often busy; try again in a minute.` };
     const body = (await res.text()).trim();
     let rows: unknown;
@@ -114,7 +114,7 @@ export function hostsText(h: CtHosts, showExpired: boolean): string {
   lines.push(
     "",
     "This read a public log only. None of these hosts were contacted.",
-    `To check them: prove ${h.domain} (quantum-scan prove ${h.domain}), then run quantum-scan map and paste this list when it asks for websites:`,
+    `To check them: prove ${h.domain} (benthic prove ${h.domain}), then run benthic map and paste this list when it asks for websites:`,
     "",
     `  ${list.slice(0, MAX_WEB_TARGETS).join(" ")}`,
   );

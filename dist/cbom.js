@@ -407,7 +407,7 @@ export function buildCbom(findings, opts, inventory = [], libraries = []) {
         version: 1,
         metadata: {
             timestamp: opts.timestamp ?? new Date().toISOString(),
-            tools: { components: [{ type: "application", publisher: "Hard Keel", supplier: { name: "Hard Keel", url: ["https://hardkeel.com"] }, name: "Hard Keel Quantum Scan", version: opts.toolVersion }] },
+            tools: { components: [{ type: "application", publisher: "Hard Keel", supplier: { name: "Hard Keel", url: ["https://hardkeel.com"] }, name: "Hard Keel Benthic", version: opts.toolVersion }] },
             component: { type: "application", "bom-ref": "subject", name, ...(opts.ref ? { version: opts.ref } : {}) },
             ...(relianceProps.length || opts.dirty !== undefined ? { properties: [...relianceProps, ...(opts.dirty !== undefined ? [{ name: "hardkeel:uncommittedChanges", value: String(opts.dirty) }] : [])] } : {}),
         },

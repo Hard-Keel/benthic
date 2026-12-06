@@ -65,7 +65,7 @@ test("QA-2: the map report carries the method v1 score, with credit for quantum-
   assert.equal(r.score.method, "1");
   assert.equal(r.score.grade, "A");
   assert.equal(r.score.pqc.keyExchange, true);
-  assert.match(mapText(r), /^Hard Keel Quantum Scan · encryption map\n\nQuantum readiness: A/);
+  assert.match(mapText(r), /^Hard Keel Benthic · encryption map\n\nQuantum readiness: A/);
   assert.match(mapHtml(r, []).replace(/<[^>]+>/g, ""), /Quantum readiness \d+\/100/);
 });
 

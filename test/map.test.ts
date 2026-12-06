@@ -202,7 +202,7 @@ test("ssh: reads the announced settings, then hangs up without a login", async (
       assert.equal(k.banner, "SSH-2.0-OpenSSH_8.9");
       assert.deepEqual(k.hostKeys, ["ssh-ed25519", "rsa-sha2-256"]);
     }
-    assert.match(received, /^SSH-2\.0-HardKeelQuantumScan/);
+    assert.match(received, /^SSH-2\.0-HardKeelBenthic/);
     assert.equal(received.split("\n").length, 2); // our banner line only
   } finally {
     srv.close();

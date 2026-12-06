@@ -197,7 +197,7 @@ function addPolicy(name: string, file: string, line: number, push: (u: ProtocolU
     quantum: p.pq ? "safe" : "breakable",
     why: p.suites.length
       ? `${p.protocols.length} protocol version${p.protocols.length === 1 ? "" : "s"} and ${p.suites.length} suites, listed below.${p.pq ? " Adds hybrid ML-KEM key exchange." : ""}`
-      : "The provider sets the suite list from the profile and the minimum TLS version; read it from the account with quantum-scan cloud, or check the server live.",
+      : "The provider sets the suite list from the profile and the minimum TLS version; read it from the account with benthic cloud, or check the server live.",
     source: p.source,
   });
   for (const v of p.protocols) push(versionUse(v, file, line, setting));

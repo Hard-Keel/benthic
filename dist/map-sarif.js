@@ -45,7 +45,7 @@ export function buildMapSarif(findings, toolVersion) {
         version: "2.1.0",
         runs: [
             {
-                tool: { driver: { name: "Hard Keel Quantum Scan map", version: toolVersion, informationUri: HELP_URI, rules: [...rules.values()] } },
+                tool: { driver: { name: "Hard Keel Benthic map", version: toolVersion, informationUri: HELP_URI, rules: [...rules.values()] } },
                 results: findings.map((f, i) => ({
                     ruleId: f.ruleId,
                     ruleIndex: ruleIndex.get(f.ruleId),

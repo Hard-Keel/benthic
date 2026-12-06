@@ -3,7 +3,7 @@
 // Hostnames under a domain, from public Certificate Transparency logs (via crt.sh).
 // Every public certificate is logged, so this finds names people forget: old APIs, staging
 // sites, a vendor's portal on your domain. It reads a public log only. It never contacts any
-// of the hosts it finds; checking them still needs the domain proved and quantum-scan map.
+// of the hosts it finds; checking them still needs the domain proved and benthic map.
 import { MAX_WEB_TARGETS } from "./map-web.js";
 const HOST = /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
 const YEAR_MS = 365 * 86_400_000;
@@ -51,7 +51,7 @@ export async function lookupCt(domain, version, fetchFn = fetch, timeoutMs = 45_
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), timeoutMs);
     try {
-        const res = await fetchFn(ctUrl(domain), { headers: { accept: "application/json", "user-agent": `hardkeel-quantum-scan/${version}` }, signal: ctl.signal });
+        const res = await fetchFn(ctUrl(domain), { headers: { accept: "application/json", "user-agent": `hardkeel-benthic/${version}` }, signal: ctl.signal });
         if (!res.ok)
             return { error: `crt.sh answered ${res.status}. It's often busy; try again in a minute.` };
         const body = (await res.text()).trim();
@@ -100,7 +100,7 @@ export function hostsText(h, showExpired) {
         }
     }
     const list = showExpired ? [...h.current, ...h.recentlyExpired] : h.current;
-    lines.push("", "This read a public log only. None of these hosts were contacted.", `To check them: prove ${h.domain} (quantum-scan prove ${h.domain}), then run quantum-scan map and paste this list when it asks for websites:`, "", `  ${list.slice(0, MAX_WEB_TARGETS).join(" ")}`);
+    lines.push("", "This read a public log only. None of these hosts were contacted.", `To check them: prove ${h.domain} (benthic prove ${h.domain}), then run benthic map and paste this list when it asks for websites:`, "", `  ${list.slice(0, MAX_WEB_TARGETS).join(" ")}`);
     if (list.length > MAX_WEB_TARGETS)
         lines.push("", `That's the first ${MAX_WEB_TARGETS}; a map run checks at most ${MAX_WEB_TARGETS} addresses.`);
     return lines.join("\n") + "\n";
