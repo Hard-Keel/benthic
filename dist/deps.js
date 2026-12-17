@@ -340,6 +340,10 @@ function ecosystemOf(path) {
     return null;
 }
 /** Normalize a package name the way its registry compares names. */
+/** Every library this scanner names, by ecosystem: the list Hard Keel's advisory feed watches. */
+export function knownLibraries() {
+    return Object.keys(KNOWN).flatMap((ecosystem) => Object.keys(KNOWN[ecosystem]).map((name) => ({ ecosystem, name })));
+}
 function norm(eco, name) {
     const n = name.toLowerCase();
     return eco === "pypi" ? n.replace(/[-_.]+/g, "-") : n;

@@ -19,7 +19,7 @@ Scans the current folder and prints what to fix now and what to plan for:
 ```
 Hard Keel Benthic · 4 files scanned
 
-Quantum readiness: C (75/100, Hard Keel method v1). Weak encryption or exposed settings hold the grade at C or lower until they are fixed.
+Quantum readiness: C (75/100, Hard Keel method v1). Pulled down most by RSA-1024 key in 1 place and ECB mode in 1 place, plus 1 smaller problem. Weak encryption or exposed settings hold the grade at C or lower until they are fixed.
 
 Found 2 uses of weak encryption and 1 use of encryption quantum computers will break.
 
@@ -81,7 +81,7 @@ A comment after code on the same line is left out, so `# was RS256` doesn't coun
 
 It reads code the way it's written, not one line at a time. A key size or algorithm held in a constant is read where it's used (`key_size=KEY_BITS`), a call spread over several lines is read as one, Python import aliases are followed (`RSA as PyRSA`), and import lines, type names and regular expressions that only mention an algorithm don't count.
 
-It reads Python, JavaScript and TypeScript, Go, Java, plus Rust, C#, PHP, Ruby, Swift and C or C++ with OpenSSL through community rules, and Terraform and OpenTofu, CloudFormation, Kubernetes manifests, Dockerfiles, and nginx, Apache and HAProxy configs. A plain scan looks at files only. To check live websites and this machine too, use `benthic map`. To check your AWS, Azure or Google Cloud account, use `benthic cloud`.
+It reads Python, JavaScript and TypeScript, Go, Java, plus Rust, C#, PHP, Ruby, Swift and C or C++ with OpenSSL through community rules, and Terraform and OpenTofu, CloudFormation, Kubernetes manifests, Dockerfiles, and nginx, Apache and HAProxy configs. A plain scan looks at files only. To check live websites and this machine too, use `benthic map`. To check your AWS, Azure, Google Cloud or Oracle Cloud account, use `benthic cloud`.
 
 ## Container images
 
@@ -169,35 +169,41 @@ For pipelines, save your answers to `benthic.scope.json` when asked, then run `b
 npx @hardkeel/benthic cloud --provider aws
 ```
 
-Reads the encryption settings of your AWS, Azure or Google Cloud account through the provider's own command line tool (`aws`, `az` or `gcloud`) and the sign-in already on your machine, including profiles and single sign-on. It makes only list, describe, get and show calls, from a fixed list built into the tool. It never creates, changes or deletes anything, never uses a key, never reads secrets or private keys, and never asks for, stores or sends credentials.
+Reads the encryption settings of your AWS, Azure, Google Cloud or Oracle Cloud account through the provider's own command line tool (`aws`, `az`, `gcloud` or `oci`) and the sign-in already on your machine, including profiles and single sign-on. It makes only list, describe, get and show calls, from a fixed list built into the tool. It never creates, changes or deletes anything, never uses a key, never reads secrets or private keys, and never asks for, stores or sends credentials.
 
 - **AWS:** KMS keys (RSA and elliptic-curve signing and encryption keys, ML-DSA keys), ACM and uploaded IAM certificates (key type, size, expired certificates still in use), and Private CA certificate authorities (including ML-DSA). TLS on Application, Network and Classic Load Balancers (old TLS versions, weak ciphers, plain HTTP with no redirect, and whether key exchange is post-quantum with `ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09`), API Gateway custom domains and REST APIs (including the post-quantum `SecurityPolicy_TLS13_1_2_PQ_2025_09`), CloudFront (minimum TLS, plain HTTP to viewers or origins), OpenSearch domains and Transfer Family SFTP and FTP servers (SSH algorithms, and post-quantum key exchange with `TransferSecurityPolicy-2025-03`). Encryption in transit and at rest for ElastiCache, RDS, Aurora, Redshift, EFS and MSK, RDS certificate authorities that have expired or expire soon, default EBS encryption, SSH key pair types, and S3 buckets that accept requests without TLS. CloudFront already offers hybrid ML-KEM to browsers, so that's listed as a strength.
 - **Azure:** Key Vault keys and certificates in every vault you can read, storage accounts that accept plain HTTP, App Service and Functions apps (HTTPS only, minimum TLS version, plain FTP for deployments), and Azure Cache for Redis with its unencrypted port open. Settings Azure now enforces itself, like TLS 1.2 on Storage and SQL, aren't reported.
 - **Google Cloud:** Cloud KMS keys in every location and key ring, including post-quantum ML-DSA, SLH-DSA and ML-KEM keys, load balancer SSL policies (including front ends left on Google's default policy, which accepts TLS 1.0), load balancer certificates, and Cloud SQL databases that accept unencrypted connections or whose server certificate authority is expiring.
+- **Oracle Cloud:** Vault keys in every subscribed region and compartment (RSA and ECDSA keys with their sizes, including keys in an external key manager), Certificates service certificates and certificate authorities (key type, signing algorithm, expired certificates, and imported certificates close to expiry), load balancer listeners that accept TLS 1.0 or 1.1, cipher suites with weak or deprecated ciphers, public listeners on plain HTTP with no redirect, load balancer certificates, and instances whose disk traffic isn't encrypted in transit. Object Storage and block volumes are always encrypted by Oracle, so they aren't reported.
 
-A full AWS account with every region takes a few minutes, because each region is read separately. Use `--region` to check fewer.
+A full AWS account or Oracle Cloud tenancy takes a few minutes, because each region (and, for Oracle Cloud, each compartment) is read separately. Use `--region` to check fewer, and `--compartment` for Oracle Cloud.
 
 ```sh
 benthic cloud --provider aws --profile prod --region us-east-1,us-west-2
 benthic cloud --provider aws,azure,gcp --cbom cloud.cbom.json --report cloud-report.md --html cloud.html
 benthic cloud --provider gcp --project my-project --format sarif --output cloud.sarif.json
+benthic cloud --provider oci --profile audit --region us-ashburn-1,eu-frankfurt-1
 ```
 
 | Option | What it does |
 | --- | --- |
-| `--provider aws,azure,gcp` | Which accounts to read. Required |
-| `--profile <name>` | AWS profile. Default: your default profile |
-| `--region <list>` | AWS regions. Default: every region enabled for the account |
+| `--provider aws,azure,gcp,oci` | Which accounts to read. Required |
+| `--profile <name>` | AWS or Oracle Cloud profile. Default: your default profile |
+| `--region <list>` | AWS or Oracle Cloud regions. Default: every region enabled for the account |
 | `--subscription <list>` | Azure subscriptions. Default: the current one |
 | `--project <list>` | Google Cloud projects. Default: the current one |
 | `--location <list>` | Google Cloud KMS locations. Default: all |
+| `--tenancy <ocid>` | Oracle Cloud tenancy. Default: the `tenancy` line of the profile in your OCI config file, the only line read |
+| `--compartment <list>` | Oracle Cloud compartments. Default: the root and every active one below it |
 | `--html <file>` | Write the report as HTML, ready to save as a PDF |
 
 `--cbom`, `--report`, `--format`, `--output`, `--fail-on broken` and `--offline` work as they do for a code scan. Results get the same tiers and high, medium and low ratings as `map`. You can also add cloud accounts to `benthic map`, which asks first, or to a scope file:
 
 ```json
-"cloud": { "aws": { "profile": "prod", "regions": ["us-east-1"] }, "azure": { "subscriptions": ["..."] }, "gcp": { "projects": ["my-project"] } }
+"cloud": { "aws": { "profile": "prod", "regions": ["us-east-1"] }, "azure": { "subscriptions": ["..."] }, "gcp": { "projects": ["my-project"] }, "oci": { "profile": "audit", "regions": ["us-ashburn-1"] } }
 ```
+
+`--profile` and `--region` go to AWS or Oracle Cloud, so check the two in separate runs when you set either one. For an Oracle Cloud sign-in made with `oci session authenticate`, set `OCI_CLI_AUTH=security_token` first.
 
 Nothing about your account leaves your machine. The anonymized summary holds only rule ids and algorithm names, never account ids, ARNs, resource names or regions.
 
@@ -256,6 +262,21 @@ Azure: `Reader` on the subscription and `Key Vault Reader` on the vaults (or, fo
 
 Google Cloud: `roles/cloudkms.viewer`, `roles/compute.viewer` and `roles/cloudsql.viewer` on the project.
 
+Oracle Cloud: a group with these policy statements, or the single statement `Allow group BenthicReaders to read all-resources in tenancy`:
+
+```
+Allow group BenthicReaders to inspect tenancies in tenancy
+Allow group BenthicReaders to inspect compartments in tenancy
+Allow group BenthicReaders to read vaults in tenancy
+Allow group BenthicReaders to read keys in tenancy
+Allow group BenthicReaders to read leaf-certificate-family in tenancy
+Allow group BenthicReaders to read certificate-authority-family in tenancy
+Allow group BenthicReaders to read load-balancers in tenancy
+Allow group BenthicReaders to inspect instances in tenancy
+```
+
+`read keys` shows each key's algorithm and size. It doesn't allow using a key or exporting it.
+
 If a permission is missing, that service is listed as not checked and the rest still runs.
 
 ## Leaving out findings you've reviewed
@@ -275,6 +296,8 @@ src/hash.py:py-weak-hash
 A leaked key or password can only be left out by naming its file, never by check or folder alone.
 
 The ignore file arrives with the code, so the scan says how many findings it hid, and how many of those were leaked keys, in the text output, `--format json` (`suppressed`), SARIF (`runs[0].properties.suppressed`) and the migration report. Review changes to `.benthic-ignore` the way you review code. To scan changes from people you don't know, add `--no-repo-config`, and keep your own ignore file outside the code with `--ignore-file`.
+
+A file or folder the scan can't read, such as one with no read permission, is skipped and the rest is still scanned. The scan says how many it skipped and names them: at the end of the text output, on stderr for other formats, in `--format json` (`skipped`), in SARIF as warnings on the run (`runs[0].invocations[0].toolExecutionNotifications`), and in the migration report. `benthic evidence` lists them in the pack.
 
 For `benthic map`, the same file in the folder you run it from can accept a known leftover on a website or this machine, for example a setting your host won't let you change:
 
@@ -324,6 +347,18 @@ Writes a cryptographic inventory for a review such as PCI DSS 12.3.3: every prot
 - **Proof of what was scanned.** The commit, whether it had uncommitted changes, the rules version and date, the hash of the scope file, and a `manifest.sha256` of the three files written.
 
 It writes `crypto-inventory.md`, `.csv` and `.json`. `--fail-on weak` exits with 1 when anything in scope is rated weak. Nothing is sent to Hard Keel. The pack is input to your own review; it is not an assessment by a QSA or a Report on Compliance. Run `benthic evidence --help` for a scope file example.
+
+## Scheduled audits and watch
+
+```
+benthic audit                 # run the jobs in benthic.watch.yml once
+benthic watch                 # stay idle and re-run a job when its files change
+benthic audit schedule        # a systemd timer or cron line for benthic audit
+```
+
+`benthic.watch.yml` lists what to check on a server: folders, live hosts, container images and evidence packs. Each run is kept in a dated folder, signed by a key made on this machine, and lists what's new and gone since the last run. `benthic audit verify <run folder>` checks that nothing in it changed since. Both run on your machine with no account and send nothing but the anonymized summary you can turn off. Run `benthic audit --help` for an example config.
+
+With a license key from the [paid plan](https://hardkeel.com/benthic) saved (`benthic license key <key>`), Hard Keel adds its own signature on each run, keeps your history encrypted with a key only your license unlocks, and fills the Benthic inbox (`benthic alerts`) with what changed, new advisories that match the server and each month's signed statement. For that, Benthic sends the run's manifest hash, counts by risk and one-way hashes, never paths, code, keys or readable names. Advisories are matched on the server itself; Hard Keel learns only which advisory matched and how many items.
 
 ## Comparing two inventories
 

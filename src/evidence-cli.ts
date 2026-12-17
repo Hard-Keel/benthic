@@ -6,7 +6,7 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { walkFolder } from "./walk.ts";
+import { skippedLine, walkFolder } from "./walk.ts";
 import { scanFiles } from "./scan.ts";
 import { liveSsh, liveTarget, liveTls, type LiveDeps, type LiveResult } from "./evidence-live.ts";
 import { buildEvidence, evidenceCsv, evidenceMarkdown, gitState, manifest, parseScope, RULES_UPDATED, rulesDigest, ScopeError, sha256, type Scope } from "./evidence.ts";
@@ -145,12 +145,15 @@ export async function evidenceCommand(argv: string[], version: string, deps: Liv
   // The scope decides what's in, so nothing in the scanned folder can quietly hide a finding:
   // .benthic-ignore and .benthic.yml are not read here.
   let files;
+  let unreadable: { path: string; reason: string }[];
   try {
-    files = walkFolder(dir).files;
+    ({ files, unreadable } = walkFolder(dir));
   } catch (e) {
     console.error(e instanceof Error ? e.message : String(e));
     return 2;
   }
+  // A path that can't be read is skipped and named in the pack, never left out silently.
+  if (unreadable.length) console.error(skippedLine(unreadable));
   const scanned = scanFiles(files);
 
   const live: Pick<LiveResult, "uses" | "certs" | "errors"> = { uses: [], certs: [], errors: [] };
@@ -188,6 +191,7 @@ export async function evidenceCommand(argv: string[], version: string, deps: Liv
       cloud,
       previous,
       title,
+      unreadable,
       provenance: {
         tool: "Hard Keel Benthic",
         version,

@@ -103,3 +103,15 @@ test("tuning: test vectors, integration fixtures, magic strings and camelCase na
   assert.equal(scanFile("ssh/keys.go", 'const privateKeyAuthMagic = "openssh-key-v1\\x00"').length, 0);
   assert.equal(scanFile("_oid.py", 'AttributeOID.CHALLENGE_PASSWORD: "challengePassword",').length, 0);
 });
+
+test("score: the grade sentence names what pulled it down, never points", () => {
+  const src = Array(16).fill("h = hashlib.md5(password)").join("\n") + "\nc = DES.new(k)\nx = X25519PrivateKey.generate()";
+  const s = readinessScore(scan("a.py", src));
+  const line = gradeSentence(s);
+  assert.match(line, /Pulled down most by MD5 hash in 16 places and DES cipher in 1 place, plus 1 smaller problem\./);
+  assert.ok(!/points?\b/i.test(line));
+  const leaked = readinessScore(scan("app/config.py", 'AWS_KEY = "AKIAIOSFODNN7EXAMPLQ"'));
+  assert.match(gradeSentence(leaked), /Pulled down most by a leaked .+ in 1 place\./);
+  // An A says nothing pulled it down.
+  assert.doesNotMatch(gradeSentence(readinessScore(scan("a.go", "sig, _ := ed25519.Sign(priv, msg)"))), /Pulled down/);
+});

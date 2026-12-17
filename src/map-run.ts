@@ -17,7 +17,7 @@ import { fromCodeFinding, rank, toFinding } from "./map-rank.ts";
 import { buildMapReport, mapHtml, mapText, type MapReport } from "./map-report.ts";
 import { emptyResult, type AreaResult, type MapFinding } from "./map-types.ts";
 import { cloudKeyAdvice, type CloudKeyAdvice } from "./map-cloud-keys.ts";
-import { parseCloudScope, PROVIDERS, runCloud, type CloudOptions, type CloudScope } from "./map-cloud.ts";
+import { parseCloudScope, PROVIDER_NAMES, PROVIDERS, runCloud, type CloudOptions, type CloudScope } from "./map-cloud.ts";
 import { isPrivateRange, machineRanges, parseRange, realNetIO, runNetwork, suggestedRanges, type NetIO, type NetworkOptions, type NetworkScope } from "./map-network.ts";
 import { askPeople, parseAnswers, QUESTIONS, scorePeople, type Answer } from "./map-people.ts";
 import { proofRecord, runWeb, type WebOptions } from "./map-web.ts";
@@ -144,10 +144,10 @@ export async function askScope(p: Prompter, cwd: string, write: (t: string) => v
   if (yes(await p.ask("Check this machine? (y/N) "))) scope.areas.host = {};
 
   write("\n");
-  const rawCloud = await p.ask("Cloud accounts: which to check (aws, azure, gcp), separated by spaces, using the sign-in already on this machine, or press Enter to skip:\n> ");
+  const rawCloud = await p.ask("Cloud accounts: which to check (aws, azure, gcp, oci), separated by spaces, using the sign-in already on this machine, or press Enter to skip:\n> ");
   const providers = [...new Set(rawCloud.toLowerCase().split(/[\s,]+/).filter((x) => (PROVIDERS as readonly string[]).includes(x)))];
   if (providers.length) {
-    const names = providers.map((x) => ({ aws: "AWS", azure: "Azure", gcp: "Google Cloud" })[x as "aws"]);
+    const names = providers.map((x) => PROVIDER_NAMES[x as "aws"]);
     write("\n" + cardText(CARDS.cloud, names) + "\n");
     if (yes(await p.ask("Check these cloud accounts? (y/N) "))) scope.areas.cloud = Object.fromEntries(providers.map((x) => [x, {}]));
   }

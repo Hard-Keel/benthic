@@ -4,6 +4,7 @@
 // Turns a full-repository scan into a 0-100 score and a grade from A+ to F.
 // The method is public: docs/readiness-score.md and hardkeel.com/learn/quantum-readiness-score/.
 // Change a weight, cap or threshold only by bumping METHOD_VERSION and the docs together.
+import { shortLabel } from "./report.js";
 export const METHOD_VERSION = "1";
 const GRADES = ["A+", "A", "B", "C", "D", "F"];
 /** Points taken off for one kind of problem (one algorithm or setting), before the use multiplier. */
@@ -66,12 +67,13 @@ export function readinessScore(findings, pqc = []) {
     for (const g of groups.values()) {
         const category = categoryOf(g[0]);
         // A group is as serious as its most serious use.
-        const sev = g.map((f) => f.severity).sort((a, b) => sevRank(a) - sevRank(b))[0];
+        const worst = [...g].sort((a, b) => sevRank(a.severity) - sevRank(b.severity))[0];
+        const sev = worst.severity;
         let points = BASE[category](sev) * useMultiplier(g.length);
         // Credit for migration under way: half off where post-quantum methods are already in use.
         if ((category === "quantum-key-exchange" && pqcKex) || (category === "quantum-signature" && pqcSig))
             points /= 2;
-        deductions.push({ category, algorithm: g[0].algorithm, uses: g.length, points: round1(points) });
+        deductions.push({ category, algorithm: g[0].algorithm, uses: g.length, points: round1(points), label: shortLabel(worst) });
     }
     const counts = { secret: 0, weak: 0, exposed: 0, "quantum-key-exchange": 0, "quantum-signature": 0 };
     const byCategory = { ...counts };
@@ -107,18 +109,43 @@ function sevRank(s) {
 function round1(n) {
     return Math.round(n * 10) / 10;
 }
-/** One plain sentence about the grade, for reports and the command line. */
+/**
+ * What pulled the grade down, by name, worst first: "Pulled down most by MD5 hash in 16 places and RSA-1024 key in 1 place."
+ * Names the findings themselves, never the points behind them. "" when the grade is A or better.
+ */
+export function pulledDown(s, max = 2) {
+    if (s.grade === "A" || s.grade === "A+")
+        return "";
+    const seen = new Set();
+    const top = [];
+    for (const d of s.deductions) {
+        if (seen.has(d.label))
+            continue;
+        seen.add(d.label);
+        top.push(d);
+    }
+    if (!top.length)
+        return "";
+    const name = (d) => `${d.category === "secret" ? `a leaked ${d.label}` : d.label} in ${d.uses === 1 ? "1 place" : `${d.uses} places`}`;
+    const names = top.slice(0, max).map(name);
+    const rest = top.length - names.length;
+    const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+    return `Pulled down most by ${list}${rest ? `, plus ${rest} smaller ${rest === 1 ? "problem" : "problems"}` : ""}.`;
+}
+/** One plain sentence about the grade, for reports and the command line, naming what pulled it down. */
 export function gradeSentence(s) {
     const lead = `Quantum readiness: ${s.grade} (${s.score}/100, Hard Keel method v${s.method}).`;
     if (s.grade === "A+")
         return `${lead} Nothing to fix, and post-quantum encryption is already in use.`;
     if (s.due === null)
         return `${lead} Nothing to fix.`;
+    const why = pulledDown(s);
+    const head = why ? `${lead} ${why}` : lead;
     if (s.counts.secret)
-        return `${lead} A leaked key or password holds the grade at D or lower until it is revoked and removed.`;
+        return `${head} A leaked key or password holds the grade at D or lower until it is revoked and removed.`;
     if (s.due === "now")
-        return `${lead} Weak encryption or exposed settings hold the grade at C or lower until they are fixed.`;
+        return `${head} Weak encryption or exposed settings hold the grade at C or lower until they are fixed.`;
     if (s.due === "2030")
-        return `${lead} Key exchange or RSA keys that quantum computers will break hold the grade at B until they move to post-quantum methods.`;
-    return `${lead} Only signatures are left to move to post-quantum methods, before 2035.`;
+        return `${head} Key exchange or RSA keys that quantum computers will break hold the grade at B until they move to post-quantum methods.`;
+    return `${head} Only signatures are left to move to post-quantum methods, before 2035.`;
 }

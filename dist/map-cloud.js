@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: PolyForm-Shield-1.0.0
 // Copyright 2026 Hard Keel (https://hardkeel.com)
-// Live cloud accounts: reads key, certificate and TLS settings from AWS, Azure and Google Cloud.
-// Runs the provider's own command-line tool (aws, az, gcloud), so it uses the sign-in that tool
+// Live cloud accounts: reads key, certificate and TLS settings from AWS, Azure, Google Cloud and Oracle Cloud.
+// Runs the provider's own command-line tool (aws, az, gcloud, oci), so it uses the sign-in that tool
 // already has on this machine. This code never reads, stores or sends credentials or keys.
 // Every call is a list, describe, get or show call, checked against a fixed list before it runs.
 // Account ids, names and ARNs stay in the local report; the anonymized summary never sees them.
 import { runAws } from "./cloud-aws.js";
 import { runAzure } from "./cloud-azure.js";
 import { runGcp } from "./cloud-gcp.js";
+import { runOci } from "./cloud-oci.js";
 import { emptyCloud, realRunner } from "./cloud-common.js";
 export * from "./cloud-common.js";
 /** Checks each provider in the scope, one after another. Each provider records what it reads in the activity log. */
@@ -23,12 +24,14 @@ export async function runCloud(scope, log, o = {}) {
         all.inventory.push(...r.inventory);
         all.notes.push(...r.notes);
     };
-    const opts = { runner, concurrency: o.concurrency ?? 4, now: o.now ?? new Date() };
+    const opts = { runner, concurrency: o.concurrency ?? 4, now: o.now ?? new Date(), ociConfig: o.ociConfig };
     if (scope.aws)
         merge(await runAws(scope.aws, log, opts));
     if (scope.azure)
         merge(await runAzure(scope.azure, log, opts));
     if (scope.gcp)
         merge(await runGcp(scope.gcp, log, opts));
+    if (scope.oci)
+        merge(await runOci(scope.oci, log, opts));
     return all;
 }

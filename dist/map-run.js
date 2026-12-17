@@ -16,7 +16,7 @@ import { fromCodeFinding, rank, toFinding } from "./map-rank.js";
 import { buildMapReport, mapHtml, mapText } from "./map-report.js";
 import { emptyResult } from "./map-types.js";
 import { cloudKeyAdvice } from "./map-cloud-keys.js";
-import { parseCloudScope, PROVIDERS, runCloud } from "./map-cloud.js";
+import { parseCloudScope, PROVIDER_NAMES, PROVIDERS, runCloud } from "./map-cloud.js";
 import { isPrivateRange, machineRanges, parseRange, realNetIO, runNetwork, suggestedRanges } from "./map-network.js";
 import { askPeople, parseAnswers, QUESTIONS, scorePeople } from "./map-people.js";
 import { proofRecord, runWeb } from "./map-web.js";
@@ -126,10 +126,10 @@ export async function askScope(p, cwd, write, netIO = realNetIO) {
     if (yes(await p.ask("Check this machine? (y/N) ")))
         scope.areas.host = {};
     write("\n");
-    const rawCloud = await p.ask("Cloud accounts: which to check (aws, azure, gcp), separated by spaces, using the sign-in already on this machine, or press Enter to skip:\n> ");
+    const rawCloud = await p.ask("Cloud accounts: which to check (aws, azure, gcp, oci), separated by spaces, using the sign-in already on this machine, or press Enter to skip:\n> ");
     const providers = [...new Set(rawCloud.toLowerCase().split(/[\s,]+/).filter((x) => PROVIDERS.includes(x)))];
     if (providers.length) {
-        const names = providers.map((x) => ({ aws: "AWS", azure: "Azure", gcp: "Google Cloud" })[x]);
+        const names = providers.map((x) => PROVIDER_NAMES[x]);
         write("\n" + cardText(CARDS.cloud, names) + "\n");
         if (yes(await p.ask("Check these cloud accounts? (y/N) ")))
             scope.areas.cloud = Object.fromEntries(providers.map((x) => [x, {}]));
