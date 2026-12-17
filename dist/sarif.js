@@ -85,6 +85,20 @@ export function buildSarif(findings, toolVersion, opts = {}) {
                     },
                 },
                 ...(opts.suppressed ? { properties: { suppressed: opts.suppressed } } : {}),
+                ...(opts.skipped?.length
+                    ? {
+                        invocations: [
+                            {
+                                executionSuccessful: true,
+                                toolExecutionNotifications: opts.skipped.map((u) => ({
+                                    level: "warning",
+                                    message: { text: `Skipped: couldn't be read (${u.reason}).` },
+                                    locations: [{ physicalLocation: { artifactLocation: { uri: toUri(u.path, opts.uriPrefix), uriBaseId: "%SRCROOT%" } } }],
+                                })),
+                            },
+                        ],
+                    }
+                    : {}),
                 results: findings.map((f, i) => ({
                     ruleId: ruleId(f),
                     ruleIndex: ruleIndex.get(ruleId(f)),

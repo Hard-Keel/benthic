@@ -350,6 +350,11 @@ function ecosystemOf(path: string): keyof typeof KNOWN | null {
 }
 
 /** Normalize a package name the way its registry compares names. */
+/** Every library this scanner names, by ecosystem: the list Hard Keel's advisory feed watches. */
+export function knownLibraries(): { ecosystem: keyof typeof KNOWN; name: string }[] {
+  return (Object.keys(KNOWN) as (keyof typeof KNOWN)[]).flatMap((ecosystem) => Object.keys(KNOWN[ecosystem]).map((name) => ({ ecosystem, name })));
+}
+
 function norm(eco: keyof typeof KNOWN, name: string): string {
   const n = name.toLowerCase();
   return eco === "pypi" ? n.replace(/[-_.]+/g, "-") : n;

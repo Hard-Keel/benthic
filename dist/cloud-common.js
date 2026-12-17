@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: PolyForm-Shield-1.0.0
 // Copyright 2026 Hard Keel (https://hardkeel.com)
 // Shared parts of the live cloud checks: the read-only command runner, scope parsing and wording.
-// Calls run through the provider's own command-line tool (aws, az, gcloud) and its existing sign-in.
+// Calls run through the provider's own command-line tool (aws, az, gcloud, oci) and its existing sign-in.
 // This code never reads, stores or sends credentials or keys.
 import { execFile } from "node:child_process";
 import { emptyResult } from "./map-types.js";
-export const PROVIDERS = ["aws", "azure", "gcp"];
+export const PROVIDERS = ["aws", "azure", "gcp", "oci"];
+/** What each provider is called in reports and prompts. */
+export const PROVIDER_NAMES = { aws: "AWS", azure: "Azure", gcp: "Google Cloud", oci: "Oracle Cloud" };
 /**
  * Every command this code may run, by tool. Each one only reads. The runner refuses anything else,
  * so a change elsewhere can't turn a scan into a write.
@@ -59,6 +61,17 @@ export const READ_ONLY_COMMANDS = {
         "compute ssl-certificates list",
         "sql instances list",
     ],
+    oci: [
+        "iam region-subscription list",
+        "iam compartment list",
+        "kms management vault list",
+        "kms management key list",
+        "kms management key get",
+        "certs-mgmt certificate list",
+        "certs-mgmt certificate-authority list",
+        "lb load-balancer list",
+        "compute instance list",
+    ],
 };
 /** Letters, digits and a few separators. No spaces, quotes or shell characters, so nothing can be injected. */
 export const SAFE_ARG = /^[A-Za-z0-9._:/=@,+-]{1,512}$/;
@@ -86,9 +99,9 @@ export function allowed(tool, args) {
         return false;
     return args.every((a) => SAFE_ARG.test(a));
 }
-const SIGNIN = /Unable to locate credentials|ExpiredToken|expired|InvalidClientTokenId|UnrecognizedClientException|could not be found|aws sso login|az login|Please run 'az login'|AADSTS|no active account|do not currently have an active account|gcloud auth login|Reauthentication|reauth|NoCredentialProviders|InvalidSignatureException|SignatureDoesNotMatch/i;
-const DENIED = /AccessDenied|UnauthorizedOperation|not authorized to perform|AuthorizationError|AuthorizationFailed|Forbidden|does not have authorization|PERMISSION_DENIED|does not have permission|Caller is not authorized|is not authorized/i;
-const UNSUPPORTED = /SERVICE_DISABLED|has not been used in project|is not enabled|Could not connect to the endpoint URL|OptInRequired|not supported in this region|InvalidAction|UnknownOperation/i;
+const SIGNIN = /NotAuthenticated|ConfigFileNotFound|Could not find config file|oci setup config|oci session authenticate|ProfileNotFound|session token has expired|Unable to locate credentials|ExpiredToken|expired|InvalidClientTokenId|UnrecognizedClientException|could not be found|aws sso login|az login|Please run 'az login'|AADSTS|no active account|do not currently have an active account|gcloud auth login|Reauthentication|reauth|NoCredentialProviders|InvalidSignatureException|SignatureDoesNotMatch/i;
+const DENIED = /NotAuthorizedOrNotFound|AccessDenied|UnauthorizedOperation|not authorized to perform|AuthorizationError|AuthorizationFailed|Forbidden|does not have authorization|PERMISSION_DENIED|does not have permission|Caller is not authorized|is not authorized/i;
+const UNSUPPORTED = /not subscribed to (?:the )?region|TenantNotSubscribed|SERVICE_DISABLED|has not been used in project|is not enabled|Could not connect to the endpoint URL|OptInRequired|not supported in this region|InvalidAction|UnknownOperation/i;
 const MISSING = /is not recognized as an internal or external command|command not found|No such file or directory|ENOENT/i;
 export function classify(stderr) {
     if (MISSING.test(stderr))
@@ -112,9 +125,9 @@ export const realRunner = (tool, args) => new Promise((resolve) => {
         resolve({ ok: false, kind: "other", message: `refused to run "${tool} ${commandOf(args)}": not a read-only command` });
         return;
     }
-    const env = { ...process.env, AWS_PAGER: "", AWS_CLI_AUTO_PROMPT: "off", CLOUDSDK_CORE_DISABLE_PROMPTS: "1" };
+    const env = { ...process.env, AWS_PAGER: "", AWS_CLI_AUTO_PROMPT: "off", CLOUDSDK_CORE_DISABLE_PROMPTS: "1", OCI_CLI_SUPPRESS_FILE_PERMISSIONS_WARNING: "True" };
     // On Windows, az and gcloud are .cmd files, which only start through the command shell.
-    // The AWS CLI is an .exe there, so it runs directly unless only a .cmd copy is installed.
+    // The AWS and OCI CLIs are .exe files there, so they run directly unless only a .cmd copy is installed.
     const win = process.platform === "win32";
     const once = (shell) => execFile(tool, args, { env, timeout: 120_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true, shell }, (err, stdout, stderr) => {
         if (err) {
@@ -139,7 +152,7 @@ export const realRunner = (tool, args) => new Promise((resolve) => {
             resolve({ ok: true, data: out });
         }
     });
-    once(win && tool !== "aws");
+    once(win && tool !== "aws" && tool !== "oci");
 });
 /** Runs fn over items, a few at a time. */
 export async function pool(items, n, fn) {
@@ -161,18 +174,20 @@ export const INSTALL = {
     aws: "Install the AWS CLI (https://aws.amazon.com/cli/), then sign in with aws configure or aws sso login.",
     az: "Install the Azure CLI (https://learn.microsoft.com/cli/azure/install-azure-cli), then sign in with az login.",
     gcloud: "Install the Google Cloud CLI (https://cloud.google.com/sdk/docs/install), then sign in with gcloud auth login.",
+    oci: "Install the OCI CLI (https://docs.oracle.com/en-us/iaas/Content/API/SDKDocs/cliinstall.htm), then sign in with oci setup config or oci session authenticate.",
 };
 export const SIGN_IN = {
     aws: "Sign in first: aws sso login, or aws configure for access keys. Add --profile <name> to use a named profile.",
     az: "Sign in first: az login.",
     gcloud: "Sign in first: gcloud auth login.",
+    oci: "Sign in first: oci setup config for an API key, or oci session authenticate with OCI_CLI_AUTH=security_token set. Add --profile <name> to use a named profile.",
 };
 export function emptyCloud() {
     return { result: emptyResult("cloud"), inventory: [], notes: [] };
 }
 export function parseCloudScope(v) {
     if (!v || typeof v !== "object")
-        return { error: "cloud needs at least one provider: aws, azure or gcp" };
+        return { error: "cloud needs at least one provider: aws, azure, gcp or oci" };
     const strings = (x, re) => (Array.isArray(x) ? x.filter((y) => typeof y === "string" && re.test(y)).slice(0, 64) : undefined);
     const out = {};
     if (v.aws) {
@@ -198,11 +213,24 @@ export function parseCloudScope(v) {
         if (l?.length)
             out.gcp.locations = l;
     }
+    if (v.oci) {
+        out.oci = {};
+        if (typeof v.oci.profile === "string" && PROFILE.test(v.oci.profile))
+            out.oci.profile = v.oci.profile;
+        if (typeof v.oci.tenancy === "string" && TENANCY.test(v.oci.tenancy))
+            out.oci.tenancy = v.oci.tenancy;
+        const r = strings(v.oci.regions, REGION);
+        if (r?.length)
+            out.oci.regions = r;
+        const c = strings(v.oci.compartments, COMPARTMENT);
+        if (c?.length)
+            out.oci.compartments = c;
+    }
     const unknown = Object.keys(v).filter((k) => !PROVIDERS.includes(k));
     if (unknown.length)
         return { error: `cloud providers this version can't check: ${unknown.join(", ")}` };
-    if (!out.aws && !out.azure && !out.gcp)
-        return { error: "cloud needs at least one provider: aws, azure or gcp" };
+    if (!out.aws && !out.azure && !out.gcp && !out.oci)
+        return { error: "cloud needs at least one provider: aws, azure, gcp or oci" };
     return out;
 }
 export const PROFILE = /^[A-Za-z0-9._-]{1,64}$/;
@@ -210,6 +238,9 @@ export const REGION = /^[a-z]{2}(-[a-z]+)+-\d{1,2}$/;
 export const SUBSCRIPTION = /^[A-Za-z0-9-]{1,64}$/;
 export const PROJECT = /^[a-z][a-z0-9-]{4,29}$|^[a-z0-9.-]+:[a-z][a-z0-9-]{4,29}$/;
 export const LOCATION = /^[a-z0-9-]{2,40}$/;
+/** Oracle Cloud ids: ocid1.tenancy.oc1..<unique> and ocid1.compartment.oc1..<unique>. */
+export const TENANCY = /^ocid1\.tenancy\.oc\d{1,2}\.[a-z0-9-]{0,40}\.[a-z0-9]{1,128}$/;
+export const COMPARTMENT = /^ocid1\.(?:compartment|tenancy)\.oc\d{1,2}\.[a-z0-9-]{0,40}\.[a-z0-9]{1,128}$/;
 /** Turns a failed call into a line of the report: what couldn't be checked and what to do about it. */
 export function failure(res, tool, target, call, what) {
     if (call.kind === "unsupported") {

@@ -52,6 +52,8 @@ export interface SarifOptions {
   policy?: PolicyViolation[];
   /** What an ignore file hid, so the run records it. */
   suppressed?: { file: string; count: number; secrets: number; rules: Record<string, number> };
+  /** Paths that couldn't be read and were skipped. The run says so, so a clean result never hides them. */
+  skipped?: { path: string; reason: string }[];
 }
 
 export interface SarifRule {
@@ -110,6 +112,20 @@ export function buildSarif(findings: Finding[], toolVersion: string, opts: Sarif
           },
         },
         ...(opts.suppressed ? { properties: { suppressed: opts.suppressed } } : {}),
+        ...(opts.skipped?.length
+          ? {
+              invocations: [
+                {
+                  executionSuccessful: true,
+                  toolExecutionNotifications: opts.skipped.map((u) => ({
+                    level: "warning" as const,
+                    message: { text: `Skipped: couldn't be read (${u.reason}).` },
+                    locations: [{ physicalLocation: { artifactLocation: { uri: toUri(u.path, opts.uriPrefix), uriBaseId: "%SRCROOT%" } } }],
+                  })),
+                },
+              ],
+            }
+          : {}),
         results: findings.map((f, i) => ({
           ruleId: ruleId(f),
           ruleIndex: ruleIndex.get(ruleId(f)),

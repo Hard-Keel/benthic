@@ -14,6 +14,7 @@ import { COMMUNITY_RULES } from "./community-rules.js";
 import { parseYaml } from "./yaml.js";
 import { namedPolicy, SUITES } from "./suites.js";
 import { protocolUse } from "./protocols.js";
+import { inSkipped } from "./walk.js";
 /** The day the rule tables and viability notes were last checked against current guidance. Bump it with them. */
 export const RULES_UPDATED = "2026-12-03";
 export const DISCLAIMER = "This is input to your own review. It is not an assessment by a QSA or a Report on Compliance.";
@@ -271,13 +272,14 @@ export function gitState(dir) {
 }
 const rowKey = (r) => `${r.system}|${r.category}|${r.item}|${r.where}`;
 /** What is new and what is gone since an earlier pack. */
-export function compareEvidence(previous, rows) {
+export function compareEvidence(previous, rows, unreadable = []) {
     const prev = previous ?? {};
     if (prev.kind !== "crypto-inventory" || !Array.isArray(prev.rows))
         throw new ScopeError("The baseline isn't a crypto-inventory.json from an earlier evidence run.");
     const before = new Map(prev.rows.map((r) => [rowKey(r), r]));
     const now = new Map(rows.map((r) => [rowKey(r), r]));
-    return { added: [...now.entries()].filter(([k]) => !before.has(k)).map(([, r]) => r), removed: [...before.entries()].filter(([k]) => !now.has(k)).map(([, r]) => r) };
+    // A file that couldn't be read this time isn't gone: it just wasn't looked at.
+    return { added: [...now.entries()].filter(([k]) => !before.has(k)).map(([, r]) => r), removed: [...before.entries()].filter(([k, r]) => !now.has(k) && !inSkipped(r.where, unreadable)).map(([, r]) => r) };
 }
 export function buildEvidence(input) {
     const place = placer(input.scope);
@@ -334,9 +336,10 @@ export function buildEvidence(input) {
         secrets: input.findings.filter((f) => f.kind === "secret").map((f) => ({ system: place.file(f.file).system, rule: f.ruleId, title: f.title, file: f.file, line: f.line })),
         otherSettings: input.findings.filter((f) => f.kind === "config").map((f) => ({ system: place.file(f.file).system, title: f.title, file: f.file, line: f.line, fix: f.fix })),
         liveErrors: input.live.errors,
+        ...(input.unreadable?.length ? { unreadable: input.unreadable } : {}),
     };
     if (input.previous !== undefined)
-        pack.changes = compareEvidence(input.previous, unique);
+        pack.changes = compareEvidence(input.previous, unique, input.unreadable);
     return pack;
 }
 // ---------- writing it out ----------
@@ -384,6 +387,11 @@ export function evidenceMarkdown(pack) {
         L.push(`- ${out.length} more found outside the scope, in Appendix A.`);
     if (pack.secrets.length)
         L.push(`- ${pack.secrets.length} leaked secret${pack.secrets.length === 1 ? "" : "s"}, kept apart in Appendix B.`);
+    if (pack.unreadable?.length) {
+        const n = pack.unreadable.length;
+        const shown = pack.unreadable.slice(0, 20).map((u) => `${cell(u.path)} (${u.reason})`).join(", ");
+        L.push(`- ${n} path${n === 1 ? "" : "s"} in the scanned folder couldn't be read, so ${n === 1 ? "it isn't" : "they aren't"} in this inventory: ${shown}${n > 20 ? `, and ${n - 20} more listed in crypto-inventory.json` : ""}. Give the scan read access and run it again for a complete inventory.`);
+    }
     if (pack.liveErrors.length)
         L.push(`- ${pack.liveErrors.length} host${pack.liveErrors.length === 1 ? "" : "s"} couldn't be reached for the live check: ${pack.liveErrors.map((e) => cell(e.target)).join(", ")}.`);
     L.push("");

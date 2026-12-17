@@ -52,7 +52,8 @@ export function walkFolder(root: string): WalkResult {
       let st;
       try {
         st = lstatSync(full);
-      } catch {
+      } catch (e) {
+        res.unreadable.push({ path: rel, reason: reasonOf(e) });
         continue;
       }
       if (st.isDirectory()) {
@@ -68,6 +69,18 @@ export function walkFolder(root: string): WalkResult {
   };
   visit(root);
   return res;
+}
+
+/** True when a file sits at a path the walk skipped (the path itself, or inside a skipped folder). */
+export function inSkipped(file: string, skipped: { path: string }[]): boolean {
+  return skipped.some((u) => (u.path.endsWith("/") ? file.startsWith(u.path) : file === u.path));
+}
+
+/** One line saying how many paths couldn't be read, naming the first few. Empty when nothing was skipped. */
+export function skippedLine(skipped: { path: string; reason: string }[], max = 5): string {
+  if (!skipped.length) return "";
+  const list = skipped.slice(0, max).map((u) => `${u.path} (${u.reason})`).join(", ");
+  return `Skipped ${skipped.length} path${skipped.length === 1 ? "" : "s"} that couldn't be read: ${list}${skipped.length > max ? `, and ${skipped.length - max} more` : ""}. Everything else was scanned.`;
 }
 
 export function walk(root: string): { path: string; content: string }[] {

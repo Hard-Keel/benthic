@@ -7,9 +7,10 @@
 // and writes an encryption inventory (CycloneDX CBOM) and a migration report.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
-import { walkFolder } from "./walk.js";
+import { skippedLine, walkFolder } from "./walk.js";
 import { buildCbom } from "./cbom.js";
 import { evidenceCommand } from "./evidence-cli.js";
+import { alertsCommand, auditCommand, licenseCommand, PAID_HELP, watchCommand } from "./paid.js";
 import { gitState } from "./evidence.js";
 import { migrationReportMarkdown, prSummaryLine, shortLabel, sortFindings } from "./report.js";
 import { buildSarif } from "./sarif.js";
@@ -33,12 +34,12 @@ import { loadFromRegistry, looksLikeImageRef } from "./registry.js";
 import { purlOf } from "./deps.js";
 import { baselineText, compareBaseline, readBaseline } from "./baseline.js";
 import { buildPayload, diffRuns, sendPayload } from "./share.js";
-import { LOCATION, PROFILE, PROJECT, PROVIDERS, REGION, runCloud, SUBSCRIPTION } from "./map-cloud.js";
+import { COMPARTMENT, LOCATION, PROFILE, PROJECT, PROVIDER_NAMES, PROVIDERS, REGION, runCloud, SUBSCRIPTION, TENANCY } from "./map-cloud.js";
 import { rank, toFinding } from "./map-rank.js";
 import { buildMapReport, mapHtml, mapText } from "./map-report.js";
 import { buildMapSarif } from "./map-sarif.js";
 import { folderKey, INDUSTRIES, loadSettings, saveSettings, settingsPath, sharingState, showNoticeIfNeeded, SIZES } from "./share-config.js";
-export const VERSION = "1.0.0";
+export const VERSION = "1.1.0";
 const APP_URL = "https://github.com/apps/hard-keel-quantum-scan";
 const HELP = `Hard Keel Benthic ${VERSION}
 
@@ -52,7 +53,7 @@ Usage:
   benthic map [options]        Security map: code, websites, your network and
                                     equipment, this machine and cloud accounts, asking
                                     before each area
-  benthic cloud --provider <aws|azure|gcp>
+  benthic cloud --provider <aws|azure|gcp|oci>
                                     Live cloud accounts: key service keys, certificates
                                     and TLS policies, read-only, with your own sign-in
   benthic prove <domain>       Show the DNS record that proves a domain is yours
@@ -78,7 +79,7 @@ Usage:
                                     by system, with purpose, viability, a review record and
                                     hashes. --scope <file> names systems and hosts to check
                                     live; benthic evidence --help for the rest
-  benthic config <setting>     Sharing, offline mode, industry and size
+${PAID_HELP}  benthic config <setting>     Sharing, offline mode, industry and size
 
 Options:
   --format <text|json|sarif|cyclonedx|sonar>
@@ -119,15 +120,17 @@ Map options:
   --fail-on broken             Exit with 1 when anything is broken now
 
 Cloud options:
-  --provider <list>            aws, azure, gcp, or several separated by commas
-  --profile <name>             AWS profile to use (default: the AWS CLI's default)
-  --region <list>              AWS regions (default: every region turned on for the account)
+  --provider <list>            aws, azure, gcp, oci, or several separated by commas
+  --profile <name>             AWS or Oracle Cloud profile to use (default: the CLI's default)
+  --region <list>              AWS or Oracle Cloud regions (default: every region the account uses)
   --subscription <list>        Azure subscriptions (default: the one az has selected)
   --project <list>             Google Cloud projects (default: the one gcloud has selected)
   --location <list>            Google Cloud KMS locations (default: all)
+  --tenancy <ocid>             Oracle Cloud tenancy (default: the one in the OCI config profile)
+  --compartment <list>         Oracle Cloud compartments (default: the root and every one below it)
   --format, --output, --cbom, --report work as for a folder scan. --html <file> writes
   the branded report. --fail-on broken exits with 1 when anything is broken now.
-  Uses the aws, az or gcloud command-line tool already signed in on this machine. Every
+  Uses the aws, az, gcloud or oci command-line tool already signed in on this machine. Every
   call only lists or reads settings; nothing is changed, and credentials never leave it.
 
 Config:
@@ -143,7 +146,7 @@ which checks fired and which encryption types were found. Never code, keys, serv
 names, IP addresses or company name. Details: https://hardkeel.com/privacy/
 `;
 const FLAGS = new Set(["quiet", "help", "version", "offline", "all", "json", "no-cache", "no-repo-config"]);
-const VALUE_OPTIONS = new Set(["format", "output", "cbom", "report", "badge", "name", "fail-on", "policy", "profile", "baseline", "ignore-file", "scope", "out", "provider", "region", "subscription", "project", "location", "html", "platform"]);
+const VALUE_OPTIONS = new Set(["format", "output", "cbom", "report", "badge", "name", "fail-on", "policy", "profile", "baseline", "ignore-file", "scope", "out", "provider", "region", "subscription", "project", "location", "tenancy", "compartment", "html", "platform"]);
 /**
  * Options and the folder. An option this tool doesn't know, or one that needs a value and has none, is an
  * error: guessing would swallow the folder name (--colour src) or quietly turn a check off.
@@ -308,10 +311,10 @@ export function scanCommand(argv, image) {
             return { code: 2 };
         }
     }
-    if (walked.unreadable.length) {
-        const list = walked.unreadable.slice(0, 5).map((u) => `${u.path} (${u.reason})`).join(", ");
-        console.error(`Skipped ${walked.unreadable.length} path${walked.unreadable.length === 1 ? "" : "s"} that couldn't be read: ${list}${walked.unreadable.length > 5 ? ", ..." : ""}`);
-    }
+    // Paths that couldn't be read are skipped, never a reason to stop: every other file is still scanned.
+    // The terminal gets a count and the first few; JSON, SARIF and the report list them all.
+    const skipped = walked.unreadable;
+    const skippedNote = skippedLine(skipped);
     const scanned = scanFiles(walked.files);
     if (image) {
         // A key or password in an image is there for anyone who pulls it, in every layer that holds it.
@@ -389,20 +392,24 @@ export function scanCommand(argv, image) {
     if (cbomPath)
         writeFileSync(cbomPath, JSON.stringify(buildCbom(findings, { repo, toolVersion: VERSION, pqc, protocols: scanned.protocols, ...(image ? {} : git()) }, scanned.inventory, scanned.libraries), null, 2) + "\n");
     const reportPath = str("report");
+    const reportNote = [suppressed ? suppressedLine(suppressed) : "", skippedLine(skipped, 50)].filter(Boolean).join(" ");
     if (reportPath)
-        writeFileSync(reportPath, migrationReportMarkdown(repo, findings, new Date().toISOString().slice(0, 10), score, undefined, suppressed ? suppressedLine(suppressed) : undefined) + "\n");
+        writeFileSync(reportPath, migrationReportMarkdown(repo, findings, new Date().toISOString().slice(0, 10), score, undefined, reportNote || undefined) + "\n");
     let body;
     if (format === "json")
-        body = JSON.stringify({ tool: "hard-keel-benthic", version: VERSION, filesScanned, score, findings, inventory: scanned.inventory, protocols: scanned.protocols ?? [], libraries: scanned.libraries ?? [], ...pqcRelianceField(pqcReliance(pqc, scanned.inventory)), ...(diff ? { baseline: diff } : {}), ...(profile ? { profile } : {}), ...(policyResult ? { policy: policyResult } : {}), ...(image ? { image: image.summary } : {}), ...(suppressed ? { suppressed } : {}) }, null, 2);
+        body = JSON.stringify({ tool: "hard-keel-benthic", version: VERSION, filesScanned, score, findings, inventory: scanned.inventory, protocols: scanned.protocols ?? [], libraries: scanned.libraries ?? [], ...pqcRelianceField(pqcReliance(pqc, scanned.inventory)), ...(diff ? { baseline: diff } : {}), ...(profile ? { profile } : {}), ...(policyResult ? { policy: policyResult } : {}), ...(image ? { image: image.summary } : {}), ...(suppressed ? { suppressed } : {}), ...(skipped.length ? { skipped } : {}) }, null, 2);
     else if (format === "sarif")
-        body = JSON.stringify(buildSarif(findings, VERSION, { uriPrefix: image ? "" : repoPrefix(dir), policy: policyResult?.violations, suppressed }), null, 2);
+        body = JSON.stringify(buildSarif(findings, VERSION, { uriPrefix: image ? "" : repoPrefix(dir), policy: policyResult?.violations, suppressed, skipped }), null, 2);
     else if (format === "sonar")
         body = JSON.stringify(buildSonar(findings, { pathPrefix: image ? "" : repoPrefix(dir), policy: policyResult?.violations }), null, 2);
     else if (format === "cyclonedx" || format === "cbom")
         body = JSON.stringify(buildCbom(findings, { repo, toolVersion: VERSION, pqc, protocols: scanned.protocols, ...(image ? {} : git()) }, scanned.inventory, scanned.libraries), null, 2);
     else
-        body = (image ? `${imageText(image.summary)}\n\n` : "") + textReport(findings, filesScanned, opts.quiet === true, score, scanned.inventory, scanned.libraries, pqc, suppressed) + (profile ? `\n\n${profileText(profile)}` : "") + (policyResult ? `\n\n${policyText(policyResult)}` : "") + (diff ? `\n\n${baselineText(diff)}` : "");
+        body = (image ? `${imageText(image.summary)}\n\n` : "") + textReport(findings, filesScanned, opts.quiet === true, score, scanned.inventory, scanned.libraries, pqc, suppressed) + (profile ? `\n\n${profileText(profile)}` : "") + (policyResult ? `\n\n${policyText(policyResult)}` : "") + (diff ? `\n\n${baselineText(diff)}` : "") + (skippedNote ? `\n\n${safeText(skippedNote)}` : "");
     const outPath = str("output");
+    // Text printed here already ends with the skipped line; any other output gets it on stderr, so it's never silent.
+    if (skippedNote && (format !== "text" || outPath))
+        console.error(safeText(skippedNote));
     if (outPath) {
         writeFileSync(outPath, body + "\n");
         console.log(`${filesScanned} files scanned, ${findings.length} finding${findings.length === 1 ? "" : "s"}. Wrote ${outPath}.`);
@@ -554,20 +561,25 @@ export function cloudScopeFromArgs(opts) {
     const asked = (str("provider") ?? "").split(",").map((p) => p.trim().toLowerCase()).filter(Boolean);
     const bad = asked.filter((p) => !PROVIDERS.includes(p));
     if (!asked.length || bad.length)
-        return { error: `${bad.length ? `Unknown provider ${bad.join(", ")}. ` : ""}Name one or more with --provider: aws, azure or gcp. For example: benthic cloud --provider aws` };
+        return { error: `${bad.length ? `Unknown provider ${bad.join(", ")}. ` : ""}Name one or more with --provider: aws, azure, gcp or oci. For example: benthic cloud --provider aws` };
     const providers = [...new Set(asked)];
     const scope = {};
-    for (const [flag, re] of [["profile", PROFILE], ["region", REGION], ["subscription", SUBSCRIPTION], ["project", PROJECT], ["location", LOCATION]]) {
+    for (const [flag, re] of [["profile", PROFILE], ["region", REGION], ["subscription", SUBSCRIPTION], ["project", PROJECT], ["location", LOCATION], ["tenancy", TENANCY], ["compartment", COMPARTMENT]]) {
         const v = str(flag);
         if (v !== undefined && v.split(",").some((x) => x.trim() && !re.test(x.trim())))
             return { error: `--${flag} "${v}" doesn't look right.` };
     }
+    // AWS and Oracle Cloud both take --profile and --region. Their names never match, so one run takes one of them.
+    if (providers.includes("aws") && providers.includes("oci") && (str("profile") || str("region")))
+        return { error: "--profile and --region name AWS or Oracle Cloud settings, not both. Check AWS and Oracle Cloud in separate runs to choose them." };
     if (providers.includes("aws"))
         scope.aws = { ...(str("profile") ? { profile: str("profile") } : {}), ...(csv(str("region"), REGION).length ? { regions: csv(str("region"), REGION) } : {}) };
     if (providers.includes("azure"))
         scope.azure = csv(str("subscription"), SUBSCRIPTION).length ? { subscriptions: csv(str("subscription"), SUBSCRIPTION) } : {};
     if (providers.includes("gcp"))
         scope.gcp = { ...(csv(str("project"), PROJECT).length ? { projects: csv(str("project"), PROJECT) } : {}), ...(csv(str("location"), LOCATION).length ? { locations: csv(str("location"), LOCATION) } : {}) };
+    if (providers.includes("oci"))
+        scope.oci = { ...(str("profile") ? { profile: str("profile") } : {}), ...(str("tenancy") ? { tenancy: str("tenancy") } : {}), ...(csv(str("region"), REGION).length ? { regions: csv(str("region"), REGION) } : {}), ...(csv(str("compartment"), COMPARTMENT).length ? { compartments: csv(str("compartment"), COMPARTMENT) } : {}) };
     return { scope, providers };
 }
 const CLOUD_COVERAGE = "This report lists what the scanner read from the cloud accounts named above: keys in the provider's key service, certificates and certificate authorities, TLS settings on load balancers, CDNs, APIs, apps and file transfer servers, and whether databases, caches, storage and file systems require encryption. It does not read the data itself, your code or your servers. Run benthic on your code and benthic map for websites, networks and machines.";
@@ -599,7 +611,7 @@ export async function cloudCommand(argv, runner) {
         return { code: 2 };
     }
     const log = new ActivityLog();
-    const names = parsed.providers.map((p) => ({ aws: "AWS", azure: "Azure", gcp: "Google Cloud" })[p]);
+    const names = parsed.providers.map((p) => PROVIDER_NAMES[p]);
     process.stderr.write(`Reading ${names.join(", ")} settings, read-only. This can take a few minutes.\n`);
     const cloud = await runCloud(parsed.scope, log, { runner });
     const ranked = rank(cloud.result.findings);
@@ -762,10 +774,28 @@ export async function run(argv, deps = {}) {
         return tlsCommand(rest, deps.handshake, deps.ssh);
     if (cmd === "diff")
         return diffCommand(rest);
+    if (cmd === "license")
+        return licenseCommand(rest);
+    if (cmd === "alerts")
+        return alertsCommand(rest);
     if (cmd === "evidence")
         return evidenceCommand(rest, VERSION, { hs: deps.handshake, ssh: deps.ssh, pick: deps.pick });
     const offline = argv.includes("--offline");
     const sharing = sharingState(s, { offline });
+    const jobDeps = {
+        offline: sharing === "offline",
+        handshake: deps.handshake,
+        ssh: deps.ssh,
+        image: async (ref) => imageScanInput(looksLikeImageRef(ref) ? await loadFromRegistry(ref, { cache: { scanner: VERSION, enabled: true } }) : await loadImage(ref, { scanner: VERSION, enabled: true }), ref),
+        evidence: (a) => evidenceCommand(a, VERSION, { hs: deps.handshake, ssh: deps.ssh }),
+    };
+    if (cmd === "audit") {
+        const out = await auditCommand(rest, VERSION, jobDeps);
+        await finishRun(out.facts, out.stateKey, out.state, s, sharing, send);
+        return out.code;
+    }
+    if (cmd === "watch")
+        return watchCommand(rest, VERSION, jobDeps);
     if (cmd === "cloud") {
         const out = await cloudCommand(rest, deps.cloudRunner);
         await finishRun(out.facts, out.stateKey, out.state, s, sharing, send);
