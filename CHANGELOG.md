@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.0
+
+- **A new-version note.** At most once a day, while a scan runs at your terminal, Benthic asks the npm registry for the newest version of `@hardkeel/benthic` and, when a newer one is out, prints one line at the end saying so and how to update. Nothing about you or your code goes with the request. It's skipped in CI, offline, for machine-readable output and when output isn't going to a terminal; `BENTHIC_NO_UPDATE_CHECK=1` turns it off.
+
 ## 1.1.0
 
 - **Scheduled audits and watch are in Benthic.** `benthic audit`, `benthic watch` and `benthic alerts` are part of the public build and run on your machine with no account: each run kept in a dated folder, signed by this machine's own key, with what changed since the last one. A license key from the paid plan adds what Hard Keel does on its side: its signature on each run, your history, the inbox, advisory alerts and monthly statements. License files and the 14-day trial are gone; `benthic license install` points to `benthic license key`. A key with no free seat no longer stops a run; the run stays on the machine and says why.

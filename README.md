@@ -394,8 +394,13 @@ Everything is rounded into bands and tied to a random ID that links to nothing. 
 | `benthic config sharing off` | Turns sharing off (or set `BENTHIC_SHARING=off`) |
 | `BENTHIC_SHARING=on` | Turns sharing on in a CI pipeline, where it is off by default |
 | `--offline` | Sends nothing at all (or set `BENTHIC_OFFLINE=1`, or `benthic config offline on`) |
+| `BENTHIC_NO_UPDATE_CHECK=1` | Turns off the new-version note |
 
 `DO_NOT_TRACK=1` is respected too.
+
+### New-version note
+
+At most once a day, while a scan runs at your terminal, Benthic asks the npm registry which version of `@hardkeel/benthic` is newest. If a newer one is out, it prints one line at the end saying so and how to update. The request is a plain read of the registry's public page for the package and carries nothing about you, your machine or your code. It's skipped in CI, offline, for `--format` output other than text, when output isn't going to a terminal, and when `BENTHIC_NO_UPDATE_CHECK=1` is set. It never waits more than a quarter of a second at the end of a run.
 
 ## SARIF and CycloneDX
 

@@ -58,6 +58,12 @@ export function settingsPath(env: NodeJS.ProcessEnv = process.env, platform = pr
   return set ? resolve(set) : settingsFile("benthic.json", env, platform);
 }
 
+/** Where the once-a-day new-version check keeps its date, beside the settings. */
+export function updateStampPath(env: NodeJS.ProcessEnv = process.env, platform = process.platform): string {
+  const set = envSetting("CONFIG", env);
+  return set ? join(dirname(resolve(set)), "benthic-update.json") : settingsFile("benthic-update.json", env, platform);
+}
+
 /**
  * Where settings are read from: the saved file, or until one is saved under the new name, the one saved
  * before the scanner was called Benthic, so an opt-out, offline mode and the install id carry over.
