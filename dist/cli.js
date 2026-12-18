@@ -23,7 +23,7 @@ import { OLD_SCOPE_FILE, parseScope, runMap, SCOPE_FILE } from "./map-run.js";
 import { checkProof, parseTarget, proofRecord, publicLookup } from "./map-web.js";
 import { inventoryCautions, inventoryCounts } from "./inventory.js";
 import { pqcReliance, relianceLine } from "./agility.js";
-import { checkProfile, profileText, PROFILES } from "./profile.js";
+import { checkLiveProfile, checkProfile, liveProfileText, profileText, PROFILES } from "./profile.js";
 import { applySeverity, checkPolicy, parsePolicy, POLICY_FILES, policyFailures, policyText, PolicyError } from "./policy.js";
 import { buildSonar } from "./sonar.js";
 import { cbomDiffText, diffCbom, newRisk, readCbom } from "./cbom-diff.js";
@@ -40,7 +40,7 @@ import { buildMapReport, mapHtml, mapText } from "./map-report.js";
 import { buildMapSarif } from "./map-sarif.js";
 import { startUpdateNotice } from "./update-notice.js";
 import { folderKey, INDUSTRIES, loadSettings, saveSettings, settingsPath, sharingState, showNoticeIfNeeded, SIZES } from "./share-config.js";
-export const VERSION = "1.2.0";
+export const VERSION = "1.3.0";
 const APP_URL = "https://github.com/apps/hard-keel-quantum-scan";
 const HELP = `Hard Keel Benthic ${VERSION}
 
@@ -63,7 +63,8 @@ Usage:
   benthic tls <host[:port]>... Quick check of sites you name: does TLS offer quantum-safe
                                     hybrid key exchange, and what key signs the certificate.
                                     ssh://host checks SSH key exchange the same way
-                                    (--format json|cyclonedx, --cbom <file>, --require-pq)
+                                    (--format json|cyclonedx, --cbom <file>, --require-pq,
+                                    --profile cnsa2)
   benthic image <image>        Scan a container image: pulled read-only from its registry
                                     (nginx:1.27, ghcr.io/org/app@sha256:...) with the docker or
                                     podman login already on this machine, or saved to a file or
@@ -687,9 +688,15 @@ export async function tlsCommand(args, hs, ssh) {
             opts[a.slice(2).split("=")[0]] = a.includes("=") ? a.split("=").slice(1).join("=") : (args[++i] ?? "");
     }
     if (opts.help || !rest.length) {
-        process.stdout.write("Usage: benthic tls <host[:port] | ssh://host[:port]>... [--format text|json|cyclonedx] [--output <file>] [--cbom <file>] [--require-pq]\n");
+        process.stdout.write("Usage: benthic tls <host[:port] | ssh://host[:port]>... [--format text|json|cyclonedx] [--output <file>] [--cbom <file>] [--require-pq] [--profile cnsa2]\n");
         return opts.help ? 0 : 2;
     }
+    const profileName = opts.profile;
+    if (profileName !== undefined && !PROFILES.includes(String(profileName))) {
+        console.error(`Unknown --profile "${profileName}". Use ${PROFILES.join(", ")}.`);
+        return 2;
+    }
+    const cnsa = profileName === "cnsa2";
     const { targets, errors } = tlsTargets(rest);
     for (const e of errors)
         console.error(e);
@@ -697,7 +704,8 @@ export async function tlsCommand(args, hs, ssh) {
         return 2;
     const results = [];
     for (const t of targets)
-        results.push(t.kind === "ssh" ? await checkSshQuick(t, ssh) : await checkTlsQuick(t, hs));
+        results.push(t.kind === "ssh" ? await checkSshQuick(t, ssh) : await checkTlsQuick(t, hs, undefined, cnsa));
+    const profile = cnsa ? checkLiveProfile("cnsa2", results) : undefined;
     const findings = results.flatMap((r) => r.findings);
     const cbom = () => buildCbom(findings, { repo: targets.map((t) => t.label).join(", "), toolVersion: VERSION });
     const format = typeof opts.format === "string" ? opts.format : "text";
@@ -705,7 +713,11 @@ export async function tlsCommand(args, hs, ssh) {
         console.error(`Unknown --format "${format}". Use text, json or cyclonedx.`);
         return 2;
     }
-    const body = format === "json" ? JSON.stringify({ version: VERSION, results }, null, 2) : format === "cyclonedx" || format === "cbom" ? JSON.stringify(cbom(), null, 2) : tlsText(results);
+    const body = format === "json"
+        ? JSON.stringify({ version: VERSION, results, ...(profile ? { profile } : {}) }, null, 2)
+        : format === "cyclonedx" || format === "cbom"
+            ? JSON.stringify(cbom(), null, 2)
+            : tlsText(results) + (profile ? `\n\n${liveProfileText(profile)}` : "");
     if (typeof opts.output === "string" && opts.output)
         writeFileSync(opts.output, body + "\n");
     else

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.0
+
+- **CNSA 2.0 for live hosts, `benthic tls --profile cnsa2`.** Each host is checked against NSA's CNSA 2.0 suite, as NSA's December 1, 2026 advisory asks: TLS 1.3, ML-KEM-1024 key exchange (offered as SecP384r1MLKEM1024), the TLS_AES_256_GCM_SHA384 suite and a certificate key CNSA accepts. SSH servers are checked for `mlkem1024nistp384-sha384`. X25519MLKEM768 still counts as post-quantum for the grade and `--require-pq`; the profile only notes that it isn't CNSA 2.0. Where Node.js can't offer ML-KEM-1024 (before OpenSSL 3.5), the result says it wasn't tested instead of marking the host down.
+- **The CNSA 2.0 code profile says what CNSA 1.0 still accepts.** Of the quantum-breakable findings `--profile cnsa2` counts, the ones at RSA-3072 or larger, or P-384, are named as accepted by CNSA 1.0 until the move to CNSA 2.0. The rest (RSA-2048, P-256, X25519, Ed25519, DSA and smaller Diffie-Hellman groups) never were.
+
 ## 1.2.0
 
 - **A new-version note.** At most once a day, while a scan runs at your terminal, Benthic asks the npm registry for the newest version of `@hardkeel/benthic` and, when a newer one is out, prints one line at the end saying so and how to update. Nothing about you or your code goes with the request. It's skipped in CI, offline, for machine-readable output and when output isn't going to a terminal; `BENTHIC_NO_UPDATE_CHECK=1` turns it off.

@@ -15,7 +15,7 @@ import { scanInfra } from "../src/infra.ts";
 import { compareBaseline, readBaseline } from "../src/baseline.ts";
 import { decodeText } from "../src/walk.ts";
 import { scanCommand, tlsCommand } from "../src/cli.ts";
-import { checkProfile, profileText } from "../src/profile.ts";
+import { checkLiveProfile, checkProfile, cnsa1Interim, liveProfileText, profileText } from "../src/profile.ts";
 import { checkSshQuick, checkTlsQuick, tlsTargets, tlsText } from "../src/tls-check.ts";
 import { stripTrailingComment } from "../src/comments.ts";
 import { findLibraries, purlOf } from "../src/deps.ts";
@@ -227,6 +227,55 @@ test("tls: two handshakes per named host, the certificate key, and no quantum-sa
   assert.deepEqual(ok.findings.map((f) => f.algorithm), ["ECDSA"]);
   const old = await checkTlsQuick(t, fakeTls(false, "TLSv1.2"), true);
   assert.match(old.findings[0].title, /TLSv1\.2/);
+});
+
+test("tls --profile cnsa2: ML-KEM-1024, AES-256 and the certificate key, host by host", async () => {
+  const [t] = tlsTargets(["shop.example.com"]).targets;
+  // Takes X25519MLKEM768 but not SecP384r1MLKEM1024; takes the AES-256 suite.
+  const pqOnly: HandshakeFn = async (_h, _p, o) =>
+    o.ecdhCurve === "SecP384r1MLKEM1024" ? { ok: false, error: "tls", message: "no shared group" } : { ok: true, protocol: "TLSv1.3", keyExchange: o.ecdhCurve ? "X25519MLKEM768" : "X25519", cert };
+  const calls: string[] = [];
+  const spy: HandshakeFn = async (h, p, o) => {
+    calls.push(String(o.ecdhCurve ?? o.ciphers ?? "normal"));
+    return pqOnly(h, p, o);
+  };
+  const r = await checkTlsQuick(t, spy, true, true);
+  assert.deepEqual(calls, ["normal", "X25519MLKEM768:SecP256r1MLKEM768", "SecP384r1MLKEM1024", "TLS_AES_256_GCM_SHA384"]);
+  assert.deepEqual(r.cnsa, { kex: false, aes256: true });
+  const p = checkLiveProfile("cnsa2", [r]);
+  assert.equal(p.meets.length, 0);
+  assert.deepEqual(p.gaps.map((g) => g.why.split(" ")[0]), ["Key", "The"]);
+  assert.match(p.gaps[0].why, /SecP384r1MLKEM1024/);
+  assert.match(p.gaps[1].why, /EC P-256/);
+  // Without the profile, no extra handshakes.
+  assert.equal((await checkTlsQuick(t, pqOnly, true)).cnsa, undefined);
+  // A Node.js that can't offer ML-KEM says so rather than marking the host down.
+  const untested = checkLiveProfile("cnsa2", [await checkTlsQuick(t, pqOnly, false, true)]);
+  assert.match(untested.untested[0].why, /OpenSSL 3\.5/);
+  // TLS 1.2 is a gap of its own; SSH needs mlkem1024nistp384-sha384.
+  const old = checkLiveProfile("cnsa2", [await checkTlsQuick(t, fakeTls(false, "TLSv1.2"), true, true)]);
+  assert.match(old.gaps[0].why, /TLS 1\.3/);
+  const ssh = checkLiveProfile("cnsa2", [{ target: "git.example.com:22", kind: "ssh", ok: true, hybrid: true, ssh: { banner: "SSH-2.0-OpenSSH_10.0", kex: ["mlkem768x25519-sha256"], hostKeys: [] }, findings: [] }]);
+  assert.match(ssh.gaps[0].why, /post-quantum, but not ML-KEM-1024/);
+  assert.match(liveProfileText(p), /shop\.example\.com:443/);
+  const dir = mkdtempSync(join(tmpdir(), "qs-tls-cnsa-"));
+  const out = join(dir, "r.json");
+  assert.equal(await tlsCommand(["shop.example.com", "--profile", "cnsa2", "--format", "json", "--output", out], pqOnly), 0);
+  assert.equal(JSON.parse(readFileSync(out, "utf8")).profile.gaps.length, 2);
+  assert.equal(await tlsCommand(["shop.example.com", "--profile", "fips", "--output", out], pqOnly), 2);
+});
+
+test("cnsa2 profile: RSA-3072 and P-384 are counted as what CNSA 1.0 still accepts", () => {
+  const f = (algorithm: string, extra: object) => ({ kind: "crypto", ruleId: "x", title: "", algorithm, primitive: "signature", risk: "quantum-vulnerable", severity: "high", file: "a", line: 1, snippet: "", fix: "", ...extra }) as any;
+  assert.equal(cnsa1Interim(f("RSA", { keySize: 3072 })), true);
+  assert.equal(cnsa1Interim(f("RSA", { keySize: 2048 })), false);
+  assert.equal(cnsa1Interim(f("ECDSA", { curve: "P-384" })), true);
+  assert.equal(cnsa1Interim(f("ECDSA", { curve: "P-256" })), false);
+  assert.equal(cnsa1Interim(f("Ed25519", {})), false);
+  assert.equal(cnsa1Interim(f("DSA", { keySize: 3072 })), false);
+  const p = checkProfile("cnsa2", [f("RSA", { keySize: 4096 }), f("RSA", { keySize: 2048 })], []);
+  assert.deepEqual([p.findings, p.interim], [2, 1]);
+  assert.match(profileText(p), /1 of them uses RSA-3072 or larger/);
 });
 
 test("tls: only hostnames are taken, and --require-pq sets the exit code", async () => {

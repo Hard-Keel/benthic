@@ -25,6 +25,11 @@ export interface TlsCheck {
   /** true: offers hybrid ML-KEM; false: doesn't; null: this Node.js can't test it. */
   hybrid: boolean | null;
   certificate?: KeyMaterial & { key?: string };
+  /**
+   * Only with --profile cnsa2, TLS 1.3 only: whether the server takes ML-KEM-1024 key exchange
+   * (SecP384r1MLKEM1024; null when this Node.js can't offer it) and the TLS_AES_256_GCM_SHA384 suite.
+   */
+  cnsa?: { kex: boolean | null; aes256: boolean };
   /** SSH only: the server's banner and the key exchange and host key methods it offers. */
   ssh?: { banner: string; kex: string[]; hostKeys: string[] };
   findings: Finding[];
@@ -61,7 +66,14 @@ export async function checkSshQuick(t: WebTarget, ssh: SshFn = sshKexInit): Prom
   };
 }
 
-export async function checkTlsQuick(t: WebTarget, hs: HandshakeFn = handshake, hybridTestable = canTestHybrid()): Promise<TlsCheck> {
+/** The hybrid CNSA 2.0 asks for: ML-KEM-1024 with P-384. */
+export const CNSA_GROUP = "SecP384r1MLKEM1024";
+
+/**
+ * Two handshakes, like a browser makes. With cnsa, two more on TLS 1.3 servers: one offering only
+ * SecP384r1MLKEM1024 and one offering only the AES-256 suite.
+ */
+export async function checkTlsQuick(t: WebTarget, hs: HandshakeFn = handshake, hybridTestable = canTestHybrid(), cnsa = false): Promise<TlsCheck> {
   const main = await hs(t.host, t.port, { minVersion: "TLSv1.2" });
   if (!main.ok) return { target: t.label, ok: false, error: main.message ?? main.error ?? "couldn't connect", hybrid: null, findings: [] };
   let hybrid: boolean | null = null;
@@ -101,7 +113,13 @@ export async function checkTlsQuick(t: WebTarget, hs: HandshakeFn = handshake, h
       findings.push(...materialFindings(t.label, 0, "CERTIFICATE", p).findings.map((f) => ({ ...f, snippet: `${t.label} certificate ${p.material.subject ?? ""}`.trim() })));
     }
   }
-  return { target: t.label, ok: true, protocol: main.protocol ?? undefined, keyExchange: kx, hybrid, certificate, findings };
+  let cnsaResult: TlsCheck["cnsa"];
+  if (cnsa && main.protocol === "TLSv1.3") {
+    const kex = hybridTestable ? (await hs(t.host, t.port, { minVersion: "TLSv1.3", ecdhCurve: CNSA_GROUP })).ok : null;
+    const aes256 = (await hs(t.host, t.port, { minVersion: "TLSv1.3", ciphers: "TLS_AES_256_GCM_SHA384" })).ok;
+    cnsaResult = { kex, aes256 };
+  }
+  return { target: t.label, ok: true, protocol: main.protocol ?? undefined, keyExchange: kx, hybrid, certificate, ...(cnsaResult ? { cnsa: cnsaResult } : {}), findings };
 }
 
 export function tlsText(results: TlsCheck[]): string {
