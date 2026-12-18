@@ -38,8 +38,9 @@ import { COMPARTMENT, LOCATION, PROFILE, PROJECT, PROVIDER_NAMES, PROVIDERS, REG
 import { rank, toFinding } from "./map-rank.js";
 import { buildMapReport, mapHtml, mapText } from "./map-report.js";
 import { buildMapSarif } from "./map-sarif.js";
+import { startUpdateNotice } from "./update-notice.js";
 import { folderKey, INDUSTRIES, loadSettings, saveSettings, settingsPath, sharingState, showNoticeIfNeeded, SIZES } from "./share-config.js";
-export const VERSION = "1.1.0";
+export const VERSION = "1.2.0";
 const APP_URL = "https://github.com/apps/hard-keel-quantum-scan";
 const HELP = `Hard Keel Benthic ${VERSION}
 
@@ -857,8 +858,13 @@ export async function run(argv, deps = {}) {
 }
 const invoked = process.argv[1] ?? "";
 if (/cli\.(ts|js)$/.test(invoked) || /(benthic|quantum-scan)$/.test(invoked)) {
-    run(process.argv.slice(2)).then((code) => (process.exitCode = code), (e) => {
+    const notice = startUpdateNotice({ current: VERSION, argv: process.argv.slice(2) });
+    run(process.argv.slice(2)).then((code) => {
+        process.exitCode = code;
+        return notice.finish();
+    }, (e) => {
         console.error(e instanceof Error ? e.message : e);
         process.exitCode = 2;
+        return notice.finish();
     });
 }
