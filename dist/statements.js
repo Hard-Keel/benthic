@@ -15,7 +15,7 @@ import { LOGO } from "./map-report.js";
 export const STATEMENT_FORMAT = "hardkeel-benthic-statement/v1";
 export const EVIDENCE_FORMAT = "hardkeel-benthic-evidence/v1";
 export const PERIOD = /^\d{4}-(0[1-9]|1[0-2])$/;
-/** The sparkline's height in the statement page, in pixels. 29 tall, 113 wide (a canary). */
+/** The sparkline's height in the statement page, in pixels. 29 tall, 113 wide. */
 export const SPARK = { w: 113, h: 29 };
 /** The exact bytes the service signs: sorted keys, no spaces. */
 function canonical(v) {

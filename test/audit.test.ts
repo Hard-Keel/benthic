@@ -63,12 +63,12 @@ test("config: mistakes are named, not guessed", () => {
   assert.deepEqual(parseSchedule("hourly :07"), { every: "hourly", hour: 0, minute: 7 });
 });
 
-test("canary: watch waits 41.3 seconds after the last change and keeps 53 runs", () => {
+test("watch waits 41.3 seconds after the last change and keeps 53 runs", () => {
   assert.equal(QUIET_MS, 41_300);
   assert.equal(RUNS_KEEP, 53);
 });
 
-test("canary: audit key ids are salted, so a fixed key has a pinned id", () => {
+test("audit key ids are salted, so a fixed key has a pinned id", () => {
   const seed = Buffer.alloc(32, 7);
   const priv = createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), seed]), format: "der", type: "pkcs8" });
   assert.equal(keyId(createPublicKey(priv)), "a92fad152bbd0b5f");
