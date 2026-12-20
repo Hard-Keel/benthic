@@ -354,6 +354,9 @@
     {"repo":"WebGoat","file":"src/main/java/org/owasp/webgoat/lessons/webauthn/WebAuthnSupport.java","line":303,"family":"RSA","label":"tp"},
     {"repo":"WebGoat","file":"src/main/java/org/owasp/webgoat/lessons/webauthn/WebAuthnSupport.java","line":327,"family":"ECC","label":"tp"},
     {"repo":"WebGoat","file":"src/main/java/org/owasp/webgoat/lessons/webauthn/WebAuthnSupport.java","line":330,"family":"ECC","label":"tp"},
-    {"repo":"WebGoat","file":"src/main/java/org/owasp/webgoat/lessons/webauthn/WebAuthnSupport.java","line":333,"family":"RSA","label":"tp"}
+    {"repo":"WebGoat","file":"src/main/java/org/owasp/webgoat/lessons/webauthn/WebAuthnSupport.java","line":333,"family":"RSA","label":"tp"},
+    {"repo":"juice-shop","file":"data/static/users.yml","line":31,"family":"SECRET","label":"tp","reason":"Seeded account passwords stored in shipped data (the app is vulnerable on purpose)."},
+    {"repo":"authelia","file":"internal/commands/debug.go","line":424,"family":"TLS-VERSION","label":"debatable","reason":"A debug command that accepts SSL 3.0 on purpose, to report what a server offers."},
+    {"repo":"paramiko","file":"paramiko/config.py","line":449,"family":"SHA1","label":"fp","reason":"The connection hash behind OpenSSH's %C config token. It names a file; it protects nothing."}
   ]
 }

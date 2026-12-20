@@ -3,7 +3,7 @@
 // Detection rules for quantum-vulnerable and already-weak cryptography.
 // Each rule is a line-level regex scoped to a set of file languages.
 import { sshKeyDetail } from "./der.js";
-import { groupsLackMlkem } from "./infra.js";
+import { groupsLackMlkem, weakCiphers } from "./infra.js";
 const KEM_FIX = "Move key exchange to ML-KEM (FIPS 203), or hybrid X25519 + ML-KEM-768 for TLS.";
 const SIG_FIX = "Move to ML-DSA (FIPS 204) or SLH-DSA (FIPS 205) signatures.";
 const HASH_FIX = "Switch to SHA-256 or SHA-3, unless it is only a non-security checksum.";
@@ -98,6 +98,19 @@ function jwkAlgorithm(kty, line) {
         return crv ?? (enc ? "X25519" : "Ed25519");
     return null;
 }
+/**
+ * Whether a line only names an old protocol constant without choosing it: a comparison, a membership
+ * test, a lookup of whether the constant exists, or a warning about it.
+ */
+function onlyNamesProtocol(m) {
+    const line = m.input ?? "";
+    const before = line.slice(0, m.index ?? 0);
+    if (/(?:[=!]=|\bis(?:\s+not)?|\bin)\s*[(\[{]?\s*(?:[\w.]+\.)?$/.test(before))
+        return true;
+    if (/\bin\s*[(\[{][^)\]}]*$/.test(before))
+        return true; // a later name in the same membership test
+    return /\b(?:hasattr|getattr|warn|deprecat)/i.test(line);
+}
 const ETH = { curve: "secp256k1" };
 const CODE_AND_CONFIG = ["js", "python", "go", "java", "config"];
 /** The hash and curve a JOSE signature name fixes: ES256 signs over SHA-256 on P-256, and so on. */
@@ -129,8 +142,15 @@ export const CRYPTO_RULES = [
     { id: "py-rsa-lib", langs: ["python"], pattern: /\brsa\.newkeys\s*\(|\bRSAKey\.generate\s*\(/, algorithm: "RSA", keySize: /(?:newkeys\s*\(\s*|RSAKey\.generate\s*\(\s*(?:bits\s*=\s*)?)(\d{3,5})/ },
     // pyOpenSSL: key.generate_key(crypto.TYPE_RSA, 2048).
     { id: "py-openssl-key", langs: ["python"], pattern: /\.generate_key\s*\(\s*(?:\w+\.)?TYPE_(RSA|DSA)\b/, algorithm: (m) => m[1], keySize: /TYPE_RSA\s*,\s*(\d{3,5})/ },
-    { id: "py-weak-hash", langs: ["python"], pattern: /\bhashlib\.(md5|sha1)\s*\(|\bhashes\.(MD5|SHA1)\s*\(|hashlib\.new\s*\(\s*['"](md5|sha1)['"]/, algorithm: (m) => hashOrCipher(m[1] ?? m[2] ?? m[3] ?? "") },
+    { id: "py-weak-hash", langs: ["python"], pattern: /\bhashlib\.(md5|sha1)\s*\((?!\s*\)\s*\.(?:digest_size|block_size|name)\b)|\bhashes\.(MD5|SHA1)\s*\(|hashlib\.new\s*\(\s*['"](md5|sha1)['"]/, algorithm: (m) => hashOrCipher(m[1] ?? m[2] ?? m[3] ?? "") },
     { id: "py-weak-cipher", langs: ["python"], pattern: /\balgorithms\.(TripleDES|ARC4)\s*\(|\b(DES3|DES|ARC4)\.new\s*\(/, algorithm: (m) => hashOrCipher((m[1] ?? m[2] ?? "").replace("TripleDES", "3des")) },
+    // PyCryptodome hash objects: MD5.new(data), SHA1.new(), SHA.new() (the old name for SHA-1).
+    { id: "py-pycryptodome-hash", langs: ["python"], needs: [".new"], pattern: /(?<![\w.])(MD5|SHA1|SHA)\.new\s*\(/, algorithm: (m) => (m[1] === "MD5" ? "MD5" : "SHA-1") },
+    // An HMAC keyed with MD5: hmac.new(key, msg, hashlib.md5), digestmod="md5".
+    { id: "py-hmac-md5", langs: ["python"], needs: ["hmac.", "HMAC."], pattern: /\bhmac\.(?:new|digest)\s*\([^)]*(?:\bhashlib\.md5\b(?!\s*\()|['"]md5['"])/i, algorithm: "MD5" },
+    // The ssl module and pyOpenSSL pinned to an old protocol: ssl.PROTOCOL_TLSv1, minimum_version = ssl.TLSVersion.TLSv1, SSL.TLSv1_METHOD.
+    { id: "py-tls-old", langs: ["python"], needs: ["PROTOCOL_", "_version", "_METHOD"], pattern: /\bPROTOCOL_(?:SSLv2|SSLv3|TLSv1(?:_1)?)\b|\b(?:minimum|maximum)_version\s*=\s*(?:ssl\.)?TLSVersion\.(?:SSLv3|TLSv1(?:_1)?)\b|\b(?:SSLv2|SSLv3|TLSv1(?:_1)?)_METHOD\b/, algorithm: (m) => (onlyNamesProtocol(m) ? null : "TLS 1.0/1.1") },
+    { id: "py-tls-ciphers", langs: ["python"], needs: ["set_ciphers"], pattern: /\bset_ciphers\s*\(\s*['"]([^'"]+)['"]/, algorithm: (m) => (weakCiphers(m[1]).length ? "Weak TLS ciphers" : null) },
     { id: "py-ecb", langs: ["python"], pattern: /\bmodes\.ECB\s*\(|\bMODE_ECB\b/, algorithm: "ECB mode" },
     // ---------- JavaScript / TypeScript ----------
     { id: "js-generate-keypair", langs: ["js"], pattern: /\bgenerateKeyPair(?:Sync)?\s*\(\s*['"`]([a-z0-9-]+)['"`]/i, algorithm: (m) => keyType(m[1]), keySize: /modulusLength\s*:\s*(\d{3,5})/ },
@@ -154,7 +174,15 @@ export const CRYPTO_RULES = [
     { id: "js-forge-rsa", langs: ["js"], pattern: /\bpki\.rsa\.(?:generateKeyPair|createKeyPairAsync)\s*\(/, algorithm: "RSA", keySize: /generateKeyPair\s*\(\s*(?:\{\s*bits\s*:\s*)?(\d{3,5})/ },
     { id: "js-node-rsa", langs: ["js"], pattern: /\bnew\s+NodeRSA\s*\(/, algorithm: "RSA", keySize: /\bb\s*:\s*(\d{3,5})/ },
     { id: "js-weak-hash", langs: ["js"], pattern: /\bcreateHash\s*\(\s*['"`](md5|sha1)['"`]|\bcreateHmac\s*\(\s*['"`](md5|sha1)['"`]|\bsubtle\.digest\s*\(\s*['"`](SHA-1)['"`]/i, algorithm: (m) => hashOrCipher(m[1] ?? m[2] ?? m[3]) },
-    { id: "js-weak-cipher", langs: ["js"], pattern: /\bcreateCipheriv\s*\(\s*['"`]((?:des[a-z0-9-]*)|(?:rc4[a-z0-9-]*)|(?:aes-\d+-ecb))['"`]/i, algorithm: (m) => hashOrCipher(m[1]) },
+    { id: "js-weak-cipher", langs: ["js"], pattern: /\bcreate(?:Cipher|Decipher)(?:iv)?\s*\(\s*['"`]((?:des[a-z0-9-]*)|(?:rc4[a-z0-9-]*)|(?:aes-\d+-ecb))['"`]/i, algorithm: (m) => hashOrCipher(m[1]) },
+    // crypto-js: CryptoJS.MD5(x), CryptoJS.TripleDES.encrypt(...), mode: CryptoJS.mode.ECB.
+    { id: "js-cryptojs-hash", langs: ["js"], needs: ["CryptoJS."], pattern: /\bCryptoJS\.(MD5|SHA1|HmacMD5)\s*\(/, algorithm: (m) => (m[1] === "SHA1" ? "SHA-1" : "MD5") },
+    { id: "js-cryptojs-cipher", langs: ["js"], needs: ["CryptoJS."], pattern: /\bCryptoJS\.(TripleDES|DES|RC4Drop|RC4)\.(?:en|de)crypt\s*\(|\bCryptoJS\.mode\.(ECB)\b/, algorithm: (m) => (m[2] ? "ECB mode" : m[1] === "TripleDES" ? "3DES" : m[1] === "DES" ? "DES" : "RC4") },
+    // The md5 and sha1 packages, called as plain functions: md5(password). A function of that name being defined is not a use.
+    { id: "js-hash-package", langs: ["js"], needs: ["md5", "sha1"], pattern: /(?<![\w$.])(md5|sha1)\s*\((?!\s*\))/, algorithm: (m) => (/\bfunction\s+(?:md5|sha1)\b|^\s*(?:export\s+)?(?:async\s+)?(?:md5|sha1)\s*\([^)]*\)\s*(?::\s*[\w<>\[\]]+\s*)?\{/.test(m.input ?? "") ? null : hashOrCipher(m[1])) },
+    // Node's TLS options pinned to an old protocol: minVersion: "TLSv1", secureProtocol: "TLSv1_method".
+    { id: "js-tls-old", langs: ["js"], needs: ["Version", "secureProtocol", "DEFAULT_MIN_VERSION"], pattern: /\b(?:minVersion|maxVersion)\s*[:=]\s*['"`]TLSv1(?:\.1)?['"`]|\bsecureProtocol\s*[:=]\s*['"`](?:SSLv2|SSLv3|TLSv1|TLSv1_1)_(?:client_|server_)?method['"`]|\bDEFAULT_MIN_VERSION\s*=\s*['"`]TLSv1(?:\.1)?['"`]/, algorithm: "TLS 1.0/1.1" },
+    { id: "js-tls-ciphers", langs: ["js"], needs: ["ciphers"], pattern: /\bciphers\s*:\s*['"`]([A-Za-z0-9_:!+@=-]+)['"`]/, algorithm: (m) => (weakCiphers(m[1]).length ? "Weak TLS ciphers" : null) },
     // ---------- Go ----------
     { id: "go-rsa", langs: ["go"], pattern: /\brsa\.GenerateKey\s*\(/, algorithm: "RSA", keySize: /GenerateKey\s*\([^,]+,\s*(\d{3,5})/ },
     { id: "go-rsa-encrypt", langs: ["go"], pattern: /\brsa\.(?:En|De)crypt(?:OAEP|PKCS1v15)\s*\(/, algorithm: "RSA encryption" },
@@ -169,13 +197,13 @@ export const CRYPTO_RULES = [
     { id: "go-ecdh", langs: ["go"], pattern: /\becdh\.(P256|P384|P521|X25519)\s*\(/, algorithm: (m) => (m[1] === "X25519" ? "X25519" : "ECDH") },
     { id: "go-ed25519", langs: ["go"], pattern: /\bed25519\.(?:GenerateKey|Sign|NewKeyFromSeed)\s*\(/, algorithm: "Ed25519" },
     { id: "go-jwt-method", langs: ["go"], pattern: /\bjwt\.SigningMethod(RS|PS|ES)(?:256|384|512)\b|\bjwt\.SigningMethod(EdDSA|Ed25519)\b/, algorithm: (m) => (m[2] ? "Ed25519" : m[1] === "ES" ? "ECDSA" : "RSA signature") },
-    { id: "go-dsa", langs: ["go"], pattern: /\bdsa\.GenerateKey\s*\(/, algorithm: "DSA" },
-    { id: "go-weak-hash", langs: ["go"], pattern: /\b(md5|sha1)\.(?:New|Sum)\s*\(/, algorithm: (m) => hashOrCipher(m[1]) },
+    { id: "go-dsa", langs: ["go"], pattern: /\bdsa\.(?:GenerateKey|GenerateParameters|Sign|Verify)\s*\(/, algorithm: "DSA" },
+    { id: "go-weak-hash", langs: ["go"], pattern: /\b(md5|sha1)\.(?:New|Sum)\s*\(|\bhmac\.New\s*\(\s*(md5)\.New\b/, algorithm: (m) => hashOrCipher(m[1] ?? m[2]) },
     { id: "go-weak-cipher", langs: ["go"], pattern: /\bdes\.(NewCipher|NewTripleDESCipher)\s*\(|\brc4\.NewCipher\s*\(/, algorithm: (m) => (m[1] === "NewTripleDESCipher" ? "3DES" : m[1] ? "DES" : "RC4") },
     // A TLS curve list that leaves out the hybrid ML-KEM group turns off Go's post-quantum default (Go 1.24+).
     { id: "go-tls-curves", langs: ["go"], pattern: /(?<!MLKEM.*)\btls\.(X25519|CurveP256|CurveP384|CurveP521)\b(?!.*MLKEM)/, algorithm: "TLS key exchange" },
     { id: "go-tls-weak-cipher", langs: ["go"], pattern: /\btls\.TLS_\w*?_WITH_(?:RC4|3DES|DES|NULL)_\w*/, algorithm: "Weak TLS ciphers" },
-    { id: "go-tls-old", langs: ["go"], pattern: /\bMinVersion\s*:\s*tls\.VersionTLS1[01]\b/, algorithm: "TLS 1.0/1.1" },
+    { id: "go-tls-old", langs: ["go"], pattern: /\b(?:MinVersion|MaxVersion)\s*[:=]\s*tls\.Version(?:SSL30|TLS1[01])\b/, algorithm: "TLS 1.0/1.1" },
     // ---------- Java / Kotlin ----------
     { id: "java-keypairgen", langs: ["java"], pattern: /KeyPairGenerator\.getInstance\s*\(\s*"([A-Za-z0-9]+)"/, algorithm: (m) => keyType(m[1]) },
     // KeyFactory turns encoded bytes into a key of that type (SecretKeyFactory is symmetric and stays out).
@@ -190,8 +218,16 @@ export const CRYPTO_RULES = [
     { id: "java-weak-cipher", langs: ["java"], pattern: /Cipher\.getInstance\s*\(\s*"((?:DESede|DES|RC4|ARCFOUR)[^"]*|AES\/ECB[^"]*|AES")/, algorithm: (m) => (m[1] === 'AES"' || m[1] === "AES" ? "ECB mode" : hashOrCipher(m[1].split("/")[0]) ?? hashOrCipher(m[1])) },
     { id: "java-jwt-alg", langs: ["java"], pattern: /\b(?:SignatureAlgorithm|JWSAlgorithm|Jwts\.SIG)\.(RS|PS|ES)(?:256|384|512)\b|\bAlgorithm\.(RSA|ECDSA)(?:256|384|512)\s*\(/, algorithm: (m) => (m[1] === "ES" || m[2] === "ECDSA" ? "ECDSA" : "RSA signature") },
     { id: "java-tls-old", langs: ["java"], pattern: /\bSSLContext\.getInstance\s*\(\s*"(?:SSLv3|TLSv1|TLSv1\.1)"|\bsetEnabledProtocols\s*\(.*"(?:SSLv3|TLSv1|TLSv1\.1)"/, algorithm: "TLS 1.0/1.1" },
+    // Old protocols switched on for the whole JVM: System.setProperty("https.protocols", "TLSv1,TLSv1.1").
+    { id: "java-tls-property", langs: ["java"], needs: ["protocols"], pattern: /"(?:https\.protocols|jdk\.tls\.(?:client|server)\.protocols)"\s*,\s*"[^"]*\b(?:SSLv3|TLSv1(?:\.1)?)(?![.\d])/, algorithm: "TLS 1.0/1.1" },
     { id: "java-tls-groups", langs: ["java"], pattern: /["']jdk\.tls\.namedGroups["']\s*,\s*["']([^"']+)["']/, algorithm: (m) => (groupsLackMlkem(m[1]) ? "TLS key exchange" : null) },
     { id: "java-weak-hash", langs: ["java"], pattern: /MessageDigest\.getInstance\s*\(\s*"(MD5|SHA-?1)"/, algorithm: (m) => hashOrCipher(m[1]) },
+    // Commons Codec, Spring and Guava helpers, and an HMAC keyed with MD5.
+    { id: "java-digestutils", langs: ["java"], needs: ["DigestUtils."], pattern: /\bDigestUtils\.(?:get)?(md5|sha1|sha)(?![0-9])\w*\s*\(/i, algorithm: (m) => (m[1].toLowerCase() === "md5" ? "MD5" : "SHA-1") },
+    { id: "java-guava-hash", langs: ["java"], needs: ["Hashing."], pattern: /\bHashing\.(md5|sha1)\s*\(\s*\)/, algorithm: (m) => hashOrCipher(m[1]) },
+    { id: "java-hmac-md5", langs: ["java"], needs: ["Mac.getInstance"], pattern: /Mac\.getInstance\s*\(\s*"HmacMD5"/i, algorithm: "MD5" },
+    // A DES, 3DES or RC4 key made or loaded, wherever the cipher itself is named.
+    { id: "java-weak-key", langs: ["java"], needs: [".getInstance"], pattern: /\b(?:SecretKeyFactory|KeyGenerator)\.getInstance\s*\(\s*"(DESede|DES|RC4|ARCFOUR)"/, algorithm: (m) => hashOrCipher(m[1]) },
     { id: "java-keysize", langs: ["java"], pattern: /\.initialize\s*\(\s*(\d{3,4})\s*(?:\)|,(?!\s*\d))/, algorithm: (m) => (Number(m[1]) < 2048 && Number(m[1]) >= 512 ? "RSA" : null), keySize: /\.initialize\s*\(\s*(\d{3,4})/ },
     // ---------- JSON Web Keys, JOSE and JWT settings in data and config ----------
     // A JWKS or a single JWK as JSON: in a .json file, a config file, or a string in code.

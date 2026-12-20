@@ -186,7 +186,7 @@ function inventoryRow(i, at, seen = "code") {
         line: i.line,
         setting: "",
         seen,
-        strength: i.caution ? "legacy" : "strong",
+        strength: i.caution || i.family === "MD5" || i.family === "SHA-1" ? "legacy" : "strong",
         quantum: i.risk === "quantum-vulnerable" ? "breakable" : i.risk === "quantum-safe" || symmetric ? "safe" : "depends",
         why: i.caution ?? i.note ?? (symmetric ? "Approved; key or digest length holds against quantum search." : "Approved post-quantum algorithm."),
         source: i.family.startsWith("ML-KEM") ? "FIPS 203" : i.family.startsWith("ML-DSA") ? "FIPS 204" : i.family.startsWith("SLH-DSA") ? "FIPS 205" : /XMSS|LMS|HSS/.test(i.family) ? "NIST SP 800-208" : SP800_131,

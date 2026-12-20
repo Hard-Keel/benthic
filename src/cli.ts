@@ -47,7 +47,7 @@ import { buildMapSarif } from "./map-sarif.ts";
 import { startUpdateNotice } from "./update-notice.ts";
 import { folderKey, INDUSTRIES, loadSettings, saveSettings, settingsPath, sharingState, showNoticeIfNeeded, SIZES, type FolderState, type Industry, type SharingReason, type Settings, type Size } from "./share-config.ts";
 
-export const VERSION = "1.3.0";
+export const VERSION = "1.4.0";
 const APP_URL = "https://github.com/apps/hard-keel-quantum-scan";
 
 const HELP = `Hard Keel Benthic ${VERSION}
@@ -252,9 +252,10 @@ function textReport(findings: Finding[], filesScanned: number, quiet: boolean, s
     );
   }
   if (inventory.length) {
-    const counts = inventoryCounts(inventory);
+    // An MD5 or SHA-1 use nobody has classified isn't "nothing to fix" yet; it is listed under worth a look.
+    const counts = inventoryCounts(inventory.filter((i) => !(i.risk === "check" && (i.family === "MD5" || i.family === "SHA-1"))));
     const shown = counts.slice(0, 6).map(([a, n]) => `${a} (${n})`).join(", ");
-    out.push("", `Also in use, nothing to fix: ${shown}${counts.length > 6 ? `, and ${counts.length - 6} more` : ""}. The full list is in the inventory (--cbom).`);
+    if (counts.length) out.push("", `Also in use, nothing to fix: ${shown}${counts.length > 6 ? `, and ${counts.length - 6} more` : ""}. The full list is in the inventory (--cbom).`);
     const cautions = inventoryCautions(inventory);
     if (cautions.length) {
       out.push("", "Worth a look (doesn't change the grade)");

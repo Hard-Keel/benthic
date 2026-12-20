@@ -30,6 +30,8 @@ function cnsa2Why(i) {
     }
     if (/^(SHA-?224|SHA-?256|SHA-?512\/2(24|56)|SHA3-(224|256))$/.test(a))
         return "CNSA 2.0 hashes with SHA-384 or SHA-512.";
+    if (i.family === "MD5" || i.family === "SHA-1")
+        return "CNSA 2.0 hashes with SHA-384 or SHA-512.";
     if (i.family === "HMAC" && /SHA-?(224|256|1)$|MD5$/.test(a))
         return "CNSA 2.0 hashes with SHA-384 or SHA-512.";
     if (i.family === "ML-KEM" && /^ML-KEM-(512|768)$/.test(a))

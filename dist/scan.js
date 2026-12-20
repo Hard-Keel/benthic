@@ -8,9 +8,9 @@ import { COMMENT_LINE, blankRegexLiterals, stripTrailingComment } from "./commen
 import { fileConstants, statementAt, substitute, unaliasPython } from "./structure.js";
 import { goModules, projectContext } from "./project.js";
 import { scanInfra } from "./infra.js";
-import { entropy, findSecrets, mask, PROVIDER_RULES, redactSecrets } from "./secrets.js";
+import { entropy, findEnvPairSecret, findSecrets, GENERIC_RULES, mask, PROVIDER_RULES, redactSecrets } from "./secrets.js";
 import { findPqc } from "./pqc.js";
-import { findInventory } from "./inventory.js";
+import { findInventory, uncountedHash } from "./inventory.js";
 import { findProtocols } from "./protocols.js";
 import { communityRulesFor } from "./community.js";
 import { LOCALE_PATH, inDetectionTable, inProse, isTranslationFile } from "./prose.js";
@@ -18,14 +18,14 @@ const MAX_LINE = 2000;
 const TYPES_FILE = /\.d\.[cm]?ts$/;
 const DOC_FILE = /\.(md|mdx|rst|txt|html?|adoc)$/i;
 // Test code is full of throwaway keys and passwords, including fakes in real token formats, so no secret counts there.
-export const TEST_PATH = /(^|\/)(tests?|suites|__tests__|__snapshots__|testdata|test-data|testing|test[-_]?(?:utils?|helpers?|support|env|suite|fixtures?|resources?|data)|e2e[-_][a-z0-9_-]+|[a-z0-9_-]+[-_]tests?|(?!(?:la|con|at|pro|de)test\/)[a-z0-9]+test|fixtures?|spec|specs|mocks?|e2e|integration[-_]?tests?|vectors|test[-_]?vectors|[a-z0-9_]+_vectors)\/|(_test\.go|_test\.py|\.(test|spec)\.[cm]?[jt]sx?)$|(^|\/)test[-_][^/]*$|(^|\/)testing[-_]?utils?\.[a-z]+$|(^|\/)fixtures?\.[cm]?[jt]sx?$|^integration\//i;
+export const TEST_PATH = /(^|\/)(tests?|suites|__tests__|__snapshots__|testdata|test-data|testing|test[-_]?(?:utils?|helpers?|support|env|suite|fixtures?|resources?|data)|e2e[-_][a-z0-9_-]+|[a-z0-9_-]+[-_]tests?|(?!(?:la|con|at|pro|de)test\/)[a-z0-9]+test|fixtures?|spec|specs|mocks?|e2e|integration[-_]?tests?|vectors|test[-_]?vectors|[a-z0-9_]+_vectors)\/|(^|\/)src\/it\/|(_test\.go|_test\.py|\.(test|spec)\.[cm]?[jt]sx?)$|(^|\/)test[-_][^/]*$|(^|\/)testing[-_]?utils?\.[a-z]+$|(^|\/)fixtures?\.[cm]?[jt]sx?$|^integration\//i;
 // Example and tutorial code, which is documentation in code form.
 // Translation files: "password" and "token" there are labels shown to people.
 export { LOCALE_PATH } from "./prose.js";
 // Example settings files (.env.example), API specs and docs-site configs (public search keys).
 export const EXAMPLE_FILE = /\.(example|sample|template|tmpl|dist)$|(^|\/)\.env\.(example|sample|template)|(^|\/)(openapi|swagger)[^/]*\.(ya?ml|json)$|(^|\/)docusaurus\.config\.[cm]?[jt]s$|\.stories\.[cm]?[jt]sx?$|(^|\/)\.secrets\.baseline$/i;
 export const EXAMPLE_PATH = /(^|\/)(docs?_src|docs?|examples?|samples?|tutorials?)\//i;
-const LOOSE_SECRET_RULES = new Set(["private-key", "generic-assignment", "env-assignment", "db-url-password"]);
+const LOOSE_SECRET_RULES = new Set(["private-key", "db-url-password", "connection-string-password", ...GENERIC_RULES]);
 const LONG_LINE_SECRET_RULES = new Set(["private-key", ...PROVIDER_RULES]);
 const SKIP_PATH = /(^|\/)(node_modules|vendor|dist|build|\.git|__pycache__|\.venv|venv|target)\//;
 const SKIP_FILE = /(\.min\.js|\.map|package-lock\.json|yarn\.lock|pnpm-lock\.yaml|go\.sum|\.lock)$/;
@@ -58,12 +58,12 @@ export function trimSnippet(line) {
  * @param onlyLines if given, only report findings on these 1-based line numbers
  *                  (used for pull requests: only what the change added).
  */
-export function scanFile(path, content, onlyLines) {
+export function scanFile(path, content, onlyLines, ctx = {}) {
     if (content.includes("\u0000") || isInventoryDocument(path, content))
         return []; // binary, or a CBOM or SARIF report
     const lines = content.split(/\r?\n/).map((text, i) => ({ no: i + 1, text }));
     // Scan the whole file so settings see their surrounding block, then keep only the lines asked for.
-    const findings = scanLines(path, lines);
+    const findings = scanLines(path, lines, ctx);
     return onlyLines ? findings.filter((f) => onlyLines.has(f.line)) : findings;
 }
 /** Scan the lines a pull request added, straight from GitHub's patch text. No file download needed. */
@@ -108,16 +108,31 @@ export function scanLines(path, lines, ctx = {}) {
     // This file's constants, and the ones it imports from other files (its own win on a clash).
     const consts = ctx.project?.imported.size && !TEST_PATH.test(path) && !TYPES_FILE.test(path) ? new Map([...ctx.project.imported, ...prep.consts]) : prep.consts;
     const scopes = TEST_PATH.test(path) ? [] : (ctx.project?.params ?? []);
+    const yaml = /\.ya?ml$/i.test(path);
     // A translation catalog is text shown to people: it names algorithms, it doesn't use them.
     const catalog = isTranslationFile(path, lines.map((l) => l.text));
     // Findings that came from a filled-in constant or a joined call, and what they rest on.
     const derived = new Map();
+    // MD5 and SHA-1 uses left out of the findings, one per line and algorithm, for the inventory.
+    // One seen only by reading a call over several lines waits until the end: the line that names it usually reports it itself.
+    const uncounted = new Map();
+    let joined;
+    const notCounted = (algorithm, use, idx) => {
+        const key = `${lines[idx].no}:${algorithm}`;
+        const was = uncounted.get(key);
+        if (!ctx.onUncountedHash || (was && !(was.span && !joined)))
+            return;
+        uncounted.set(key, { algorithm: algorithm, use, line: lines[idx].no, ...(joined ? { span: joined } : {}) });
+    };
     /** Run the encryption rules over one piece of code, reported at lines[idx]. */
     const matchCrypto = (code, raw, idx) => {
         const out = [];
         for (const rule of rules) {
             // One line can name two algorithms through the same rule: {"default": "ES256", "legacy": "RS256"}.
             const seen = new Set();
+            // A rule that names the text it needs is skipped, without running its pattern, on a line that has none of it.
+            if (rule.needs && !rule.needs.some((n) => code.includes(n)))
+                continue;
             for (const m of matchesOf(code, rule.pattern)) {
                 const algorithm = typeof rule.algorithm === "string" ? rule.algorithm : rule.algorithm(m);
                 if (!algorithm || seen.has(algorithm))
@@ -130,12 +145,20 @@ export function scanLines(path, lines, ctx = {}) {
                 if (!info)
                     continue;
                 // Python's usedforsecurity=False marks a hash that is only a checksum.
-                if (info.primitive === "hash" && /usedforsecurity\s*=\s*False/.test(code + raw))
+                if (info.primitive === "hash" && /usedforsecurity\s*=\s*False/.test(code + raw)) {
+                    notCounted(algorithm, "checksum", idx);
                     continue;
+                }
                 // MD5 and SHA-1 are mostly used for checksums, cache keys and ETags, which are fine.
                 // Only flag them where the code around them is about passwords, signing, tokens and the like.
-                if ((algorithm === "MD5" || algorithm === "SHA-1") && !weakHashForSecurity(raw, lines, idx))
-                    continue;
+                // The rest still go in the inventory, so no use of either is dropped without a trace.
+                if (algorithm === "MD5" || algorithm === "SHA-1") {
+                    const use = weakHashUse(raw, lines, idx);
+                    if (use !== "security") {
+                        notCounted(algorithm, use, idx);
+                        continue;
+                    }
+                }
                 let keySize;
                 if (rule.keySize) {
                     const k = code.match(rule.keySize);
@@ -180,7 +203,10 @@ export function scanLines(path, lines, ctx = {}) {
     };
     /** Findings from a filled-in line, each with what it rests on. */
     const fromSub = (text, raw, idx, used, span) => {
-        for (const f of matchCrypto(text, raw, idx)) {
+        joined = span;
+        const found = matchCrypto(text, raw, idx);
+        joined = undefined;
+        for (const f of found) {
             const via = viaOf(path, used);
             if (via.length)
                 f.via = via;
@@ -192,14 +218,18 @@ export function scanLines(path, lines, ctx = {}) {
         // A very long line (minified code, a one-line JSON key file) is only checked for a service's own token formats and private keys.
         const longLine = raw.length > MAX_LINE;
         // Secrets: every text file.
-        for (const hit of findSecrets(raw, path, longLine ? LONG_LINE_SECRET_RULES : undefined)) {
+        const hits = findSecrets(raw, path, longLine ? LONG_LINE_SECRET_RULES : undefined);
+        // A container env entry in YAML: the name is on the line above its value.
+        if (yaml && !hits.length && !longLine && idx > 0 && /^\s*value:/.test(raw))
+            hits.push(...findEnvPairSecret(lines[idx - 1].text, raw));
+        for (const hit of hits) {
             // A private-key header only counts when real key material follows it (docs often show "XXXX").
             if (hit.rule.id === "private-key" && !hasKeyMaterial(raw, lines[idx + 1]))
                 continue;
             // Docs are full of example passwords; only specific token formats count there.
-            if ((hit.rule.id === "generic-assignment" || hit.rule.id === "env-assignment") && (DOC_FILE.test(path) || LOCALE_PATH.test(path) || TYPES_FILE.test(path) || COMMENT_LINE.test(raw)))
+            if (GENERIC_RULES.has(hit.rule.id) && (DOC_FILE.test(path) || LOCALE_PATH.test(path) || TYPES_FILE.test(path) || COMMENT_LINE.test(raw)))
                 continue;
-            if (hit.rule.id === "db-url-password" && DOC_FILE.test(path))
+            if ((hit.rule.id === "db-url-password" || hit.rule.id === "connection-string-password") && DOC_FILE.test(path))
                 continue;
             // Test code is full of throwaway passwords and keys, but a service's own live token format counts there too.
             if (TEST_PATH.test(path) && !(PROVIDER_RULES.has(hit.rule.id) && looksLive(hit.value)))
@@ -272,7 +302,10 @@ export function scanLines(path, lines, ctx = {}) {
                         const s3 = substitute(t, map);
                         if (!s3 || !s3.used.some((u) => combo.includes(u)))
                             return;
-                        for (const f of matchCrypto(s3.text, raw, idx)) {
+                        joined = ti === 1 ? span : undefined;
+                        const found = matchCrypto(s3.text, raw, idx);
+                        joined = undefined;
+                        for (const f of found) {
                             const was = best.get(f.algorithm);
                             if (!was || worse(f, was.f))
                                 best.set(f.algorithm, { f, used: s3.used, ...(ti === 1 ? { span } : {}) });
@@ -286,6 +319,20 @@ export function scanLines(path, lines, ctx = {}) {
                     addDerived(f, { from: used.filter((u) => !u.file).map((u) => u.line), ...(sp ? { span: sp } : {}), sources: via });
                 }
             }
+        }
+    }
+    if (ctx.onUncountedHash) {
+        const all = [...uncounted.values()];
+        for (const u of all) {
+            // A use read from a joined call is dropped when a line inside the call already lists the same algorithm.
+            if (u.span && all.some((o) => o !== u && o.algorithm === u.algorithm && o.line > u.span[0] && o.line <= u.span[1]))
+                continue;
+            // ...or when that line is a finding.
+            if (u.span && findings.some((f) => f.kind === "crypto" && f.algorithm === u.algorithm && f.line >= u.span[0] && f.line <= u.span[1]))
+                continue;
+            if (findings.some((f) => f.kind === "crypto" && f.algorithm === u.algorithm && f.line === u.line))
+                continue;
+            ctx.onUncountedHash(uncountedHash(u.algorithm, u.use, path, u.line));
         }
     }
     settleDerived(findings, derived);
@@ -309,7 +356,16 @@ export function scanLines(path, lines, ctx = {}) {
                 if (v.note)
                     v.note = redactSecrets(v.note);
     }
-    return dedupe(findings);
+    return dedupe(oneSecretPerValue(findings));
+}
+/**
+ * One leaked value counts once. The settings checks and the name-and-value rules can both report the
+ * same line; where a more specific finding names it (a service's token, a Kubernetes Secret), the
+ * general "Hardcoded secret" on that line goes.
+ */
+function oneSecretPerValue(findings) {
+    const specific = new Set(findings.filter((f) => f.kind === "secret" && f.algorithm !== "Hardcoded secret").map((f) => f.line));
+    return specific.size ? findings.filter((f) => !(f.kind === "secret" && f.algorithm === "Hardcoded secret" && specific.has(f.line))) : findings;
 }
 const IMPORT_LINE = {
     python: /^\s*(?:from\s+[\w.]+\s+)?import\s+[\w.*(]/,
@@ -424,22 +480,25 @@ function settleDerived(findings, derived) {
             findings.splice(i, 1);
 }
 // Words that say a hash is not protecting anything.
-const HASH_NOT_SECURITY = /nosec|NOSONAR|noqa|usedforsecurity|e-?tag|cache|checksum|\bcrc|dedup|uuid|gravatar|content[-_]?md5|shard|partition|consistent.?hash|file.?hash|hash.?file|filename|file.?name|\bgit\b|identicon|colou?r/i;
+const HASH_NOT_SECURITY = /nosec|NOSONAR|noqa|usedforsecurity|e-?tag|cache|checksum|fingerprint|thumbprint|\bcrc|dedup|uuid|gravatar|content[-_]?md5|shard|partition|consistent.?hash|file.?hash|hash.?file|filename|file.?name|\bgit\b|identicon|colou?r/i;
 // Words that say it is.
 const HASH_SECURITY = /passw|passwd|\bpwd|signature|\bsign(ed|er|ing)?\b|verif|hmac|authenti|\bauth\b|token|secret|credential|certificat|\bcert\b|salt|nonce|session|encrypt|decrypt|login|\bjwt\b|\botp\b|api.?key|private|\bkdf\b|pbkdf|derive|card|\bssn\b|integrity/i;
-/** Whether an MD5 or SHA-1 call at lines[idx] looks like it protects something. */
-function weakHashForSecurity(raw, lines, idx) {
+/**
+ * What an MD5 or SHA-1 call at lines[idx] is for, going by the words around it: protecting something
+ * ("security"), a checksum or cache key ("checksum"), or nothing that says either way ("unclear").
+ */
+function weakHashUse(raw, lines, idx) {
     if (/hmac/i.test(raw))
-        return true;
+        return "security";
     if (HASH_NOT_SECURITY.test(raw))
-        return false;
+        return "checksum";
     if (HASH_SECURITY.test(raw))
-        return true;
+        return "security";
     // The function or block around it: a few lines up (often the function name) and a couple down.
     const around = lines.slice(Math.max(0, idx - 6), idx + 3).map((l) => l.text).join("\n");
     if (HASH_NOT_SECURITY.test(around))
-        return false;
-    return HASH_SECURITY.test(around);
+        return "checksum";
+    return HASH_SECURITY.test(around) ? "security" : "unclear";
 }
 const KEY_BODY = /^[A-Za-z0-9+/=]{40,}$/;
 /** A token in test code that looks issued, not typed: random enough, with no long run of one character. */
@@ -538,15 +597,20 @@ export function scanFiles(files) {
         filesScanned++;
         if (isInventoryDocument(f.path, f.content))
             continue;
+        // MD5 and SHA-1 uses that aren't findings are listed like the rest of the inventory: only in code that ships.
+        const onUncountedHash = (item) => {
+            if (!EXAMPLE_PATH.test(f.path) && (!f.onlyLines || f.onlyLines.has(item.line)))
+                inventory.push(item);
+        };
         const prep = prepared.get(f.path);
         if (prep) {
             prepared.delete(f.path);
             const lines = f.content.split(/\r?\n/).map((text, i) => ({ no: i + 1, text }));
-            const found = scanLines(f.path, lines, { prepared: prep, project: project.get(f.path), onDerived: (d, sources) => derivedAt.push({ f: d, sources }) });
+            const found = scanLines(f.path, lines, { prepared: prep, project: project.get(f.path), onDerived: (d, sources) => derivedAt.push({ f: d, sources }), onUncountedHash });
             findings.push(...(f.onlyLines ? found.filter((x) => f.onlyLines.has(x.line)) : found));
         }
         else
-            findings.push(...scanFile(f.path, f.content, f.onlyLines));
+            findings.push(...scanFile(f.path, f.content, f.onlyLines, { onUncountedHash }));
         // Post-quantum use only counts in code that ships, like the problems do.
         if (!TEST_PATH.test(f.path) && !EXAMPLE_PATH.test(f.path)) {
             pqc.push(...findPqc(f.path, f.content));

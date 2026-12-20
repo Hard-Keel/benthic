@@ -67,8 +67,10 @@ Put the grade on your README with `--badge quantum-readiness.svg`, or install Ha
 ## What it looks for
 
 - **Encryption quantum computers will break:** RSA, elliptic-curve (ECDSA, ECDH, Ed25519, X25519) and Diffie-Hellman.
-- **Weak encryption:** MD5, SHA-1, DES, 3DES, RC4, ECB mode, DSA, RSA under 2048 bits, TLS 1.0 and 1.1.
+- **Weak encryption:** MD5, SHA-1, DES, 3DES, RC4, ECB mode, DSA, RSA under 2048 bits, TLS 1.0 and 1.1. Old TLS versions are found where code sets them too: Python's `ssl` module, Node's TLS options, Go's `tls.Config` and Java.
+- **MD5 and SHA-1, every use:** one that protects a password, token, signature or session is a problem to fix. A checksum or cache key is listed in the inventory as a checksum. One with nothing nearby to say what it is for is listed under "Worth a look". Only the first kind changes the grade.
 - **Exposed infrastructure settings:** storage or databases open to the public, admin and database ports open to the whole internet, encryption at rest turned off, unencrypted traffic allowed, and certificate checks turned off, in config and in application code (`InsecureSkipVerify`, `rejectUnauthorized: false`, `verify=False`).
+- **Leaked keys and passwords:** private keys, cloud and API tokens, database passwords in URLs and in `key=value` connection strings, and passwords in `.env` files, settings files, compose files and code. Stand-ins such as `changeme` are left out. Every value is masked in all output.
 - **Weak TLS in config:** old TLS versions and weak cipher suites in nginx, Apache, HAProxy, load balancer and CDN settings.
 - **Keys and certificates in files:** PEM certificates, certificate requests and public keys, read for their real algorithm, curve and size (including ones pasted into JSON or code strings and JWKS `x5c` entries). JSON Web Keys, JOSE algorithm settings, and Ethereum signatures (EIP-712, EIP-2612 permit, EIP-3009, `ecrecover`) on secp256k1. TLS key exchange group settings without ML-KEM in nginx, Apache, HAProxy, Caddy, OpenSSL, Envoy, Traefik and Java, and AWS load balancer policies that aren't post-quantum.
 - **Encryption libraries you depend on:** package.json, requirements.txt, pyproject.toml, go.mod, pom.xml, build.gradle, Cargo.toml, Gemfile, composer.json and .csproj are read for JWT, JOSE, TLS, SSH, wallet and post-quantum libraries, with what each one offers. Only runtime dependencies count. They're listed in the inventory and the CBOM (with package URLs) and never change the grade.
@@ -112,7 +114,7 @@ It takes the same options as a folder scan, so `--cbom`, `--format sarif` and `-
 
 ## How accurate it is
 
-Measured, and repeatable with one command. On a labeled corpus of 104 findings with many look-alike negatives, it reports 102 of them and nothing wrong. On 14 public repositories at pinned commits, 206 of the 217 findings it reports are right (94.9%), each one labeled by hand. The method, the caveats and every wrong finding are in [docs/ACCURACY.md](docs/ACCURACY.md); run it yourself with `npm run bench` and `npm run bench:real`.
+Measured, and repeatable with one command. On a labeled corpus of 148 findings with many look-alike negatives, it reports 146 of them and nothing wrong. On 14 public repositories at pinned commits, 207 of the 216 findings it reports are right (95.8%), each one labeled by hand. The method, the caveats and every wrong finding are in [docs/ACCURACY.md](docs/ACCURACY.md); run it yourself with `npm run bench` and `npm run bench:real`.
 
 ## Checking a release
 
