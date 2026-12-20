@@ -1,0 +1,40 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: billing
+      POSTGRES_PASSWORD: Xk29fjq0Lm  # expect: SECRET
+  cache:
+    image: redis:7
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+  demo:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: postgres
+  api:
+    image: registry.internal/billing-api:4.2
+    environment:
+      NODE_TLS_REJECT_UNAUTHORIZED: "0"  # expect: CONFIG
+      DB_PASSWORD_FILE: /run/secrets/db
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: billing-api
+spec:
+  template:
+    spec:
+      containers:
+        - name: api
+          image: registry.internal/billing-api:4.2
+          env:
+            - name: DB_USER
+              value: "billing"
+            - name: DB_PASSWORD
+              value: "Zr8!kLp2Wq"  # expect: SECRET
+            - name: CACHE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: cache
+                  key: password

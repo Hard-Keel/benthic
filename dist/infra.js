@@ -46,8 +46,9 @@ const PORT_NAMES = { 22: "SSH", 3389: "remote desktop", 3306: "MySQL", 5432: "Po
 // A placeholder anywhere in the value.
 const PLACEHOLDER_PART = /(example|sample|dummy|changeme|change_me|placeholder|your[_-]|xxxx|\*\*\*\*|<[^>]+>|\$\{|\{\{|redacted|^var\.|^local\.|^module\.|^data\.)/i;
 // A value made only of words like these is a stand-in, but a real password may contain them: Winter2024Secret!.
-const PLACEHOLDER_WHOLE = /^(?:[\s_.-]*(?:test(?:ing)?|password|passwd|pass|secret|todo|tbd|fixme|replace|change|me|my|the|here|value|key|token|default|dev|local|\d{1,4}))+[\s_.-]*$/i;
-const PLACEHOLDER = { test: (v) => PLACEHOLDER_PART.test(v) || PLACEHOLDER_WHOLE.test(v) };
+const PLACEHOLDER_WHOLE = /^(?:[\s_.-]*(?:test(?:ing)?|password|passwd|pass|secret|todo|tbd|fixme|replace|change|me|my|the|here|value|key|token|default|dev|local|0))+[\s_.-]*$/i;
+// Each run of up to four digits is read as one unit first, so a long number can't be split up a million ways while the pattern is tried.
+const PLACEHOLDER = { test: (v) => PLACEHOLDER_PART.test(v) || (v.length <= 64 && !/\d{5}/.test(v) && PLACEHOLDER_WHOLE.test(v.replace(/\d+/g, "0"))) };
 function trim(t) {
     const s = redactSecrets(t).trim();
     return s.length > 160 ? `${s.slice(0, 157)}...` : s;
@@ -142,6 +143,7 @@ export function tlsMinVersionIsWeak(value) {
 }
 const MIN_TLS_KEY = /(?:^|[\s"'{,.])(min_?tls_?version|minimum_tls_version|tls_min_version|min_tls|minimum_protocol_version|MinimumProtocolVersion|MinTlsVersion|MinimumTlsVersion|minimalTlsVersion|minTlsVersion|ssl_minimum_version|tls_security_policy|TLSSecurityPolicy|ssl_policy|SslPolicy|security_policy|SecurityPolicy|ssl-min-ver)["']?\s*[:=\s]\s*["']?([A-Za-z0-9._-]+)/i;
 const PROTOCOL_LIST = /(?:^|[\s"'/])(ssl_protocols|SSLProtocol|ssl-protocols)["']?\s*[:=\s]\s*["']?([^;"'#\n]+)/i;
+const ENABLED_PROTOCOLS = /(?:^|[\s"'])[\w.-]*\benabled[-_]?protocols["']?\s*[:=]\s*["'\[]?([^;"'#\n\]]+)/i;
 const CIPHER_LIST = /(?:^|[\s"'/])(ssl_ciphers|SSLCipherSuite|ssl-default-bind-ciphers|ssl-default-server-ciphers|ssl-ciphers)["']?\s*[:=\s]\s*["']?([^;"'#\n]+)/i;
 function weakProtocols(directive, list) {
     const tokens = list.split(/[\s,]+/).filter(Boolean);
@@ -159,7 +161,7 @@ function weakProtocols(directive, list) {
         return [];
     return [...on].filter((t) => /^(SSLV2|SSLV3|TLSV1|TLSV1\.1)$/.test(t));
 }
-function weakCiphers(list) {
+export function weakCiphers(list) {
     const out = [];
     for (const raw of list.split(/[:\s,]+/)) {
         if (!raw || /^[!-]/.test(raw))
@@ -308,6 +310,13 @@ export function scanInfra(path, lines) {
             const pl = t.match(PROTOCOL_LIST);
             if (pl && weakProtocols(pl[1], pl[2]).length)
                 add(cryptoHit(line, "TLS 1.0/1.1"));
+            // Spring Boot and other Java servers: server.ssl.enabled-protocols=TLSv1,TLSv1.1,TLSv1.2
+            const ep = t.match(ENABLED_PROTOCOLS);
+            if (ep && weakProtocols("enabled-protocols", ep[1]).length)
+                add(cryptoHit(line, "TLS 1.0/1.1"));
+            // HAProxy: a bind or server line forced to an old version, or capped at one.
+            if (type === "webserver" && /(?:^|\s)(?:force-(?:sslv3|tlsv1[01])|ssl-max-ver\s+(?:SSLv3|TLSv1\.[01]))(?:\s|$)/i.test(t))
+                add(cryptoHit(line, "TLS 1.0/1.1"));
             const cl = t.match(CIPHER_LIST);
             if (cl && weakCiphers(cl[2]).length)
                 add(cryptoHit(line, "Weak TLS ciphers"));
@@ -334,6 +343,14 @@ export function scanInfra(path, lines) {
                 const b = t.match(/(?:genrsa\b[^\n]*?\s|rsa:)(\d{3,5})\b/);
                 add(cryptoHit(line, os[2]?.toLowerCase() === "ec" ? "ECDSA" : "RSA", b ? Number(b[1]) : undefined));
             }
+        }
+        // Settings that switch certificate checks off for everything a runtime does.
+        if ((type === "docker" || type === "shell" || type === "yaml" || type === "config") && /\b(?:NODE_TLS_REJECT_UNAUTHORIZED\s*[=:]\s*["']?0|PYTHONHTTPSVERIFY\s*[=:]\s*["']?0|GIT_SSL_NO_VERIFY\s*[=:]\s*["']?(?:1|true))\b/.test(t)) {
+            add(exposed(line, "TLS verification off", "Certificate checks turned off", FIX.verify, "medium"));
+        }
+        // HAProxy: a backend reached over TLS without checking its certificate.
+        if (type === "webserver" && /^\s*(?:server|default-server|server-template)\s[^#\n]*\sssl\s[^#\n]*\bverify\s+none\b/.test(t)) {
+            add(exposed(line, "TLS verification off", "Certificate checks turned off", FIX.verify, "medium"));
         }
         if (type === "docker") {
             const env = t.match(/^\s*(?:ENV|ARG)\s+([A-Za-z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|ACCESS_KEY|PRIVATE_KEY)[A-Za-z0-9_]*)(?:=|\s+)["']?([^\s"'$]{8,})["']?/i);
@@ -474,7 +491,7 @@ const NOSEC = /\b(?:nosec|nolint:gosec|NOSONAR|noqa)\b/;
 const VERIFY_OFF = {
     go: /\bInsecureSkipVerify\s*:\s*true\b/,
     js: /\brejectUnauthorized\s*:\s*false\b|\bNODE_TLS_REJECT_UNAUTHORIZED\b['"]?\]?\s*=\s*['"]?0\b/,
-    python: /\b(?:requests|httpx|session|client|http)\.\w+\s*\(.*\bverify\s*=\s*False\b|\bssl\._create_unverified_context\s*\(|\b(?:verify_mode|cert_reqs)\s*=\s*(?:ssl\.)?CERT_NONE\b/,
+    python: /\b(?:requests|httpx|session|client|http)\.\w+\s*\(.*\bverify\s*=\s*False\b|\bssl\._create_unverified_context\s*\(|\b(?:verify_mode|cert_reqs)\s*=\s*(?:ssl\.)?CERT_NONE\b|\bcheck_hostname\s*=\s*False\b/,
     java: /\bNoopHostnameVerifier\b|\bTrustAllStrategy\b|\bALLOW_ALL_HOSTNAME_VERIFIER\b|\bsetHostnameVerifier\s*\(\s*\(\s*\w+\s*,\s*\w+\s*\)\s*->\s*true/,
 };
 // Keys in a Kubernetes Secret that name a setting, not a credential.

@@ -39,7 +39,7 @@ Hard Keel writes these rules and doesn't take pull requests for them. To ask for
 
 The scanner already decides how serious each algorithm is, when it is due and what to move to. A rule only says where the algorithm is used.
 
-MD5 and SHA-1 are reported only where the code around the match protects something (a password, signature, token, HMAC and the like); checksums, cache keys and ETags are skipped. So give `MD5` and `SHA-1` rules examples that show a security use, or the end-to-end test will fail.
+MD5 and SHA-1 are reported only where the code around the match protects something (a password, signature, token, HMAC and the like); checksums, cache keys and ETags go in the inventory instead. So give `MD5` and `SHA-1` rules examples that show a security use, or the end-to-end test will fail.
 
 ## Good rules
 

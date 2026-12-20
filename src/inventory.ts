@@ -252,6 +252,19 @@ function ethAddress(hex: string, line: string): Omit<InventoryItem, "file" | "li
   return { algorithm: "Ethereum address (secp256k1)", family: "ECDSA", primitive: "signature", functions: ["sign", "verify"], nistQuantumLevel: 0, risk: "check", caution: ADDRESS_NOTE };
 }
 
+const HASH_CHECKSUM_NOTE = "Used as a checksum, cache key or the like, going by the code around it, so it isn't counted as a problem.";
+const HASH_UNCLEAR =
+  "Nothing near this call says what the hash protects, so it isn't counted as a problem. If it guards a password, token, signature or session, replace it with SHA-256 or SHA-3. A checksum or cache key can stay.";
+
+/**
+ * An MD5 or SHA-1 use the scan doesn't count as a problem. It still belongs in the inventory: as a
+ * checksum where the code says so, or marked worth a look where nothing says what it is for.
+ */
+export function uncountedHash(algorithm: "MD5" | "SHA-1", use: "checksum" | "unclear", file: string, line: number): InventoryItem {
+  const base = { family: algorithm, primitive: "hash" as const, functions: ["digest"] as CryptoFunction[], keySize: algorithm === "MD5" ? 128 : 160, nistQuantumLevel: 0, file, line };
+  return use === "checksum" ? { ...base, algorithm: `${algorithm} checksum`, note: HASH_CHECKSUM_NOTE } : { ...base, algorithm: `Unclassified ${algorithm}`, risk: "check", caution: HASH_UNCLEAR };
+}
+
 /** Every non-weak algorithm used in one file. Comments and documentation are ignored. */
 export function findInventory(path: string, content: string): InventoryItem[] {
   const lang = langFor(path);

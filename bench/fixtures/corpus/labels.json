@@ -9,6 +9,9 @@
     "keys/billing.crt:1": ["ECC"],
     "keys/authorized_keys:1": ["ECC"],
     "keys/authorized_keys:2": ["RSA"],
-    "keys/id_deploy:1": ["SECRET"]
+    "keys/id_deploy:1": ["SECRET"],
+    "claims/appsettings.json:3": ["SECRET"],
+    "claims/appsettings.json:5": ["SECRET"],
+    "claims/appsettings.json:8": ["SECRET"]
   }
 }

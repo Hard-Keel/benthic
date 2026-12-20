@@ -211,8 +211,28 @@ export function unaliasPython(code) {
                 aliases.set(a[2], a[1].split(".").pop());
         }
     }
-    if (!aliases.size)
+    // `from hashlib import md5` lets the code call md5(data); the rules look for hashlib.md5(data).
+    const hashes = new Map();
+    for (const line of code) {
+        const m = line.match(/^\s*from\s+hashlib\s+import\s+\(?([^)#]+)\)?\s*$/);
+        if (!m)
+            continue;
+        for (const part of m[1].split(",")) {
+            const a = part.trim().match(/^(md5|sha1)(?:\s+as\s+(\w+))?$/);
+            if (a)
+                hashes.set(a[2] ?? a[1], a[1]);
+        }
+    }
+    if (!aliases.size && !hashes.size)
         return code;
-    const names = new RegExp(`(?<![\\w.])(${[...aliases.keys()].join("|")})(?=\\s*\\.)`, "g");
-    return code.map((line) => (/^\s*(?:from|import)\s/.test(line) ? line : line.replace(names, (n) => aliases.get(n))));
+    const names = aliases.size ? new RegExp(`(?<![\\w.])(${[...aliases.keys()].join("|")})(?=\\s*\\.)`, "g") : null;
+    const calls = hashes.size ? new RegExp(`(?<![\\w.])(${[...hashes.keys()].join("|")})(?=\\s*\\()`, "g") : null;
+    return code.map((line) => {
+        if (/^\s*(?:from|import)\s/.test(line))
+            return line;
+        let out = names ? line.replace(names, (n) => aliases.get(n)) : line;
+        if (calls && !/^\s*(?:async\s+)?def\s/.test(out))
+            out = out.replace(calls, (n) => `hashlib.${hashes.get(n)}`);
+        return out;
+    });
 }
