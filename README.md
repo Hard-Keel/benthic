@@ -62,7 +62,7 @@ Every scan ends with a grade from A+ to F and a score out of 100. The method is 
 - **B:** key exchange that quantum computers will break, due to move by 2030.
 - **C or lower:** weak encryption or exposed settings to fix now. A leaked key or password holds the grade at D or lower.
 
-Put the grade on your README with `--badge quantum-readiness.svg`, or install Hard Keel Benthic on GitHub to keep a live badge current for public repositories.
+Put the grade on your README with `--badge quantum-readiness.svg`.
 
 ## What it looks for
 
@@ -455,7 +455,7 @@ Bug reports, false positives, rule requests and ideas are welcome as [issues](ht
 
 ## On every pull request
 
-[Install Hard Keel Benthic on GitHub](https://github.com/apps/hard-keel-quantum-scan) to run the same checks on every pull request with nothing to set up. It comments on the pull request, posts a check result, and keeps a report link for each repository that stays current.
+The [Benthic app for Windows](https://hardkeel.com/benthic/) runs the same checks on pull requests. Sign in to GitHub from the app, pick your repositories, and it posts one comment and a pass or fail mark on each change. Pressing Check now is free on any repository. Automatic checks are free for public repositories under an OSI-approved open source license; other repositories get a 14-day free trial, then need [Benthic monitoring](https://hardkeel.com/benthic/#pricing).
 
 Built by [Hard Keel](https://hardkeel.com). Questions: contact@hardkeel.com. Security reports: security@hardkeel.com.
 
