@@ -103,6 +103,7 @@ export function checkIntruder(io, log, res, now = Date.now()) {
     if (io.platform !== "linux")
         return;
     const gaps = [];
+    const blind = io.read("/etc/shadow") === null ? ["*"] : []; // most of this is only shown to root
     const p = oddProcesses(io);
     log.record("host", "/proc/*/exe", "looked for programs with no file, in temporary folders, or dressed up as part of the system");
     if (p.dressed.length)
@@ -142,6 +143,8 @@ export function checkIntruder(io, log, res, now = Date.now()) {
         if (changed.length)
             res.findings.push({ ...base, ruleId: "program-swapped", severity: "critical", target: some(changed), title: `${changed.length === 1 ? "A system program isn't" : `${changed.length} system programs aren't`} the one your system installed`, fix: `Someone replaced ${changed.length === 1 ? "it" : "them"} after installation. Intruders swap sign-in programs to collect passwords. If nobody on your team did it on purpose, treat the machine as broken into and every password typed on it as known. ${LOOK}` });
         if (out === null && installed.length)
+            blind.push("program-swapped");
+        if (out === null && installed.length)
             gaps.push("the package manager didn't answer about swapped programs");
     }
     else
@@ -153,7 +156,7 @@ export function checkIntruder(io, log, res, now = Date.now()) {
             res.skipped.push({ target: f, reason: `changed on ${new Date(at).toISOString().slice(0, 10)}. Whoever holds a key in it signs in as ${h.name}, so make sure your team made that change` });
     }
     res.checked.push("signs of a break-in");
-    (res.coverage ??= []).push({ check: CHECK, state: gaps.length ? "part" : "done", why: [...gaps, "a clean result is no proof, because an intruder with root can hide from any program on the same machine"].join("; ") });
+    (res.coverage ??= []).push({ check: CHECK, state: gaps.length ? "part" : "done", why: [...gaps, "a clean result is no proof, because an intruder with root can hide from any program on the same machine"].join("; "), ...(blind.length ? { blind } : {}) });
 }
 // ---------- Windows ----------
 export const INTRUDER_PS = [
@@ -217,5 +220,5 @@ function checkWindowsIntruder(io, log, res) {
     }
     res.findings.push(...r.findings);
     res.checked.push("signs of a break-in");
-    (res.coverage ??= []).push({ check: CHECK, state: r.admin ? "done" : "part", why: `${r.admin ? "" : "run as administrator to see every task and setting; "}a clean result is no proof, because an intruder with administrator rights can hide from any program on the same machine` });
+    (res.coverage ??= []).push({ check: CHECK, state: r.admin ? "done" : "part", why: `${r.admin ? "" : "run as administrator to see every task and setting; "}a clean result is no proof, because an intruder with administrator rights can hide from any program on the same machine`, ...(r.admin ? {} : { blind: ["*"] }) });
 }

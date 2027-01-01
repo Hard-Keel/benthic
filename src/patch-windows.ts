@@ -118,15 +118,17 @@ export function programOf(p: InstalledProgram): Program | null {
 export interface ProgramAnswer { program: Program; version: string; holes: ProgramHole[]; moveTo: string | null }
 
 /** Installed programs with a flaw attackers use, and how many were judged at all. */
-export function matchPrograms(installed: InstalledProgram[], file: WindowsFile): { open: ProgramAnswer[]; judged: string[]; others: number } {
+export function matchPrograms(installed: InstalledProgram[], file: WindowsFile): { open: ProgramAnswer[]; judged: string[]; others: number; /** On the list, with a version nobody can compare. */ unread: string[] } {
   const open: ProgramAnswer[] = [];
   const judged = new Set<string>();
+  const unread = new Set<string>();
   let others = 0;
   const seen = new Set<string>();
   for (const p of installed) {
     const program = programOf(p);
     const rows = program && file.programs[program.key];
     if (!program || !rows) {
+      if (program) unread.add(program.title);
       others++;
       continue;
     }
@@ -135,6 +137,7 @@ export function matchPrograms(installed: InstalledProgram[], file: WindowsFile):
     seen.add(k);
     const answers = rows.map((h) => ({ h, open: stillOpen(p.version, h) }));
     if (answers.every((a) => a.open === null)) {
+      unread.add(program.title);
       others++;
       continue;
     }
@@ -144,7 +147,7 @@ export function matchPrograms(installed: InstalledProgram[], file: WindowsFile):
     const targets = holes.map((h) => moveTo(p.version, h)).filter((t): t is string => Boolean(t)).sort((a, b) => order(nums(b)!, nums(a)!));
     open.push({ program, version: p.version, holes, moveTo: targets[0] ?? null });
   }
-  return { open, judged: [...judged].sort(), others };
+  return { open, judged: [...judged].sort(), others, unread: [...unread].sort() };
 }
 
 // ---------- the build ----------

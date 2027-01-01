@@ -15,8 +15,9 @@ const DAY = 86_400_000;
 const base = { area: "host", primitive: "setting", risk: "exposed", internetFacing: false, audit: true };
 const some = (l, max = 4) => (l.length <= max ? l.join(", ") : `${l.slice(0, max).join(", ")} and ${l.length - max} more`);
 const many = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
-function cover(res, check, state, why) {
-    (res.coverage ??= []).push({ check, state, ...(why ? { why } : {}) });
+function cover(res, check, state, why, blind = []) {
+    const unseen = blind.filter((x) => Boolean(x));
+    (res.coverage ??= []).push({ check, state, ...(why ? { why } : {}), ...(unseen.length ? { blind: unseen } : {}) });
 }
 // ---------- SSH sign-in ----------
 /** Settings as sshd reads them: the first value wins, Include files in place, Match blocks apart. */
@@ -213,6 +214,7 @@ function checkAdmins(io, log, res, now) {
             continue; // nobody can sign in as this account from outside
         if (!last?.has(a.name)) {
             hidden++;
+            ((res.clues ??= {}).unjudged ??= {})[`host|admin-unused|${a.name}`] = "this system keeps no record of its last sign-in";
             continue;
         }
         const when = last.get(a.name);
@@ -225,7 +227,7 @@ function checkAdmins(io, log, res, now) {
         res.findings.push({ ...at, ruleId: "admin-no-prompt", severity: "low", target: some([...silent].sort()), title: "Administrators become root without typing a password", fix: "Common on cloud servers, where the account has no password at all. It means whoever gets hold of that account has the whole machine at once. If people sign in with it, set a password for it and take NOPASSWD out of the sudo settings (sudo visudo)." });
     res.checked.push(`${many(admins.size + 1, "administrator account")}`);
     const why = [main === null && "the sudo settings need root", shadow === null && "whether accounts are locked needs root", hidden > 0 && "this system keeps no record of last sign-ins"].filter((x) => Boolean(x));
-    cover(res, "Administrator accounts", why.length ? "part" : "done", why.join("; ") || undefined);
+    cover(res, "Administrator accounts", why.length ? "part" : "done", why.join("; ") || undefined, [main === null && "admin-everyone", main === null && "admin-no-prompt", shadow === null && "account-no-password", (main === null || shadow === null) && "admin-unused"]);
 }
 /** /proc/net/tcp and tcp6: the sockets that wait for connections. */
 export function readListeners(tcp, v6) {
@@ -371,7 +373,7 @@ function checkPorts(io, log, res) {
         res.findings.push({ ...base, algorithm: NO_FIREWALL, ruleId: "firewall-none", severity: "medium", target: some(facing.map(on)), title: idle ? "This machine's firewall lets everything in" : "No firewall rules are set on this machine", fix: "Turn one on and allow only what should be reached: sudo ufw allow OpenSSH && sudo ufw enable on Ubuntu and Debian, sudo systemctl enable --now firewalld on Red Hat's family and SUSE. Allow SSH first, or you lock yourself out. A firewall in front, such as a cloud provider's, can't be seen from here; if you have one, this is a second line." });
     res.checked.push(`${many(ports.length, "port")} open to other machines`);
     const why = [refused && "the firewall's rules need root", ports.some((p) => !p.program) && "which program waits on some of the ports couldn't be seen"].filter((x) => Boolean(x));
-    cover(res, "Open ports and firewall", why.length ? "part" : "done", why.join("; ") || undefined);
+    cover(res, "Open ports and firewall", why.length ? "part" : "done", why.join("; ") || undefined, [refused && "firewall-none"]);
     return all;
 }
 // ---------- backups ----------
@@ -558,7 +560,7 @@ export function checkWaysIn(io, log, res, now = Date.now()) {
         const ssh = checkSsh(io, log, res, r?.listening ?? null);
         const keys = ssh && ssh("pubkeyauthentication", "yes") !== "no" ? allowedKeys(io.read("C:/ProgramData/ssh/administrators_authorized_keys") ?? "") : [];
         if (keys.length)
-            res.clues = { ssh: r?.listening && !r.listening.some((l) => l.port === (Number(ssh("port", "22")) || 22)) ? "closed" : "unseen", rights: { Administrators: "root" }, doors: keys.map((k) => ({ ...k, account: "Administrators" })) };
+            res.clues = { ...res.clues, ssh: r?.listening && !r.listening.some((l) => l.port === (Number(ssh("port", "22")) || 22)) ? "closed" : "unseen", rights: { Administrators: "root" }, doors: keys.map((k) => ({ ...k, account: "Administrators" })) };
         log.record("host", "Remote Desktop, firewall, administrators and shared folders", "read how this machine can be reached and by whom");
         if (!r) {
             for (const c of ["Remote Desktop", "Administrator accounts", "Open ports and firewall", "Shared folders"])
@@ -571,7 +573,7 @@ export function checkWaysIn(io, log, res, now = Date.now()) {
         const why = r.elevated ? undefined : "run as administrator to read all of it";
         for (const c of ["Remote Desktop", "Administrator accounts", "Open ports and firewall", "Shared folders"]) {
             const lock = c === "Remote Desktop" && !r.lockout ? "whether accounts lock after wrong passwords couldn't be read" : undefined;
-            cover(res, c, r.elevated && !lock ? "done" : "part", [why, lock].filter(Boolean).join("; ") || undefined);
+            cover(res, c, r.elevated && !lock ? "done" : "part", [why, lock].filter(Boolean).join("; ") || undefined, [!r.elevated && "*", Boolean(lock) && "no-lockout"]);
         }
         cover(res, "Backups within reach", r.elevated ? "done" : "part", "only shared folders named like backups");
         return;

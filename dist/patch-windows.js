@@ -79,12 +79,15 @@ export function programOf(p) {
 export function matchPrograms(installed, file) {
     const open = [];
     const judged = new Set();
+    const unread = new Set();
     let others = 0;
     const seen = new Set();
     for (const p of installed) {
         const program = programOf(p);
         const rows = program && file.programs[program.key];
         if (!program || !rows) {
+            if (program)
+                unread.add(program.title);
             others++;
             continue;
         }
@@ -94,6 +97,7 @@ export function matchPrograms(installed, file) {
         seen.add(k);
         const answers = rows.map((h) => ({ h, open: stillOpen(p.version, h) }));
         if (answers.every((a) => a.open === null)) {
+            unread.add(program.title);
             others++;
             continue;
         }
@@ -104,7 +108,7 @@ export function matchPrograms(installed, file) {
         const targets = holes.map((h) => moveTo(p.version, h)).filter((t) => Boolean(t)).sort((a, b) => order(nums(b), nums(a)));
         open.push({ program, version: p.version, holes, moveTo: targets[0] ?? null });
     }
-    return { open, judged: [...judged].sort(), others };
+    return { open, judged: [...judged].sort(), others, unread: [...unread].sort() };
 }
 // ---------- the build ----------
 /** Hotpatching installs a fix under a build number a little below the usual one, without a restart. */

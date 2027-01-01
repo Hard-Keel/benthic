@@ -102,6 +102,8 @@ export interface Clues {
   /** Whether SSH can be reached from other machines. */
   ssh?: Reach;
   rights?: Record<string, Rights>;
+  /** What was there and couldn't be judged this time, by steady() in recheck.ts, and why. */
+  unjudged?: Record<string, string>;
   /** Programs other machines can reach: the account they run as, and flaws under attack in them that need no sign-in. */
   services?: { port: number; program: string; account: string | null; reach: Reach; holes: string[]; source?: string; pid?: string; /** Whoever reaches it has the machine, unless a setting stops it. */ hands?: string }[];
   backups?: { at: string; who: "root" | "everyone" | string; /** The other machine it is mounted from. */ from?: string; path?: string }[];
@@ -121,7 +123,7 @@ export interface AreaResult {
   /** Each security check: done, done in part, or not done, and why. */
   /** What the attack paths are joined from. Stays in memory: no report holds it. */
   clues?: Clues;
-  coverage?: { check: string; state: "done" | "part" | "no"; why?: string; /** What it was compared with, and whose data that is. */ against?: string }[];
+  coverage?: { check: string; state: "done" | "part" | "no"; why?: string; /** What it was compared with, and whose data that is. */ against?: string; /** What it couldn't have found this time, because the source that shows it didn't answer: rule ids, or "*" for all of them. */ blind?: string[] }[];
 }
 
 export function emptyResult(area: AreaName): AreaResult {

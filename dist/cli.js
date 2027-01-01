@@ -43,7 +43,7 @@ import { buildMapReport, mapHtml, mapText } from "./map-report.js";
 import { buildMapSarif } from "./map-sarif.js";
 import { startUpdateNotice } from "./update-notice.js";
 import { folderKey, INDUSTRIES, loadSettings, saveSettings, settingsPath, sharingState, showNoticeIfNeeded, SIZES } from "./share-config.js";
-export const VERSION = "1.6.0";
+export const VERSION = "1.6.1";
 const APP_URL = "https://hardkeel.com/benthic/";
 const HELP = `Hard Keel Benthic ${VERSION}
 
