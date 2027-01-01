@@ -2,7 +2,7 @@
 // Copyright 2026 Hard Keel (https://hardkeel.com)
 // benthic recheck: after fixing, looks again only where the last run found something, and says what is fixed, what is
 // still open, what is installed but not running yet, and what couldn't be looked at. "Gone" only counts as fixed when
-// the check behind it ran again and ran as well as it did the first time.
+// the check behind it ran again and ran as well as it did the first time, with the source that showed it.
 
 import type { AreaResult, MapFinding } from "./map-types.ts";
 
@@ -42,12 +42,18 @@ function notLooked(f: MapFinding, before: Coverage, now: AreaResult[]): string |
   const area = now.find((r) => r.area === f.area);
   if (!area) return "this part wasn't looked at again";
   if (f.area === "host") {
+    const unjudged = area.clues?.unjudged?.[steady(f)];
+    if (unjudged) return unjudged;
+    const entry = (c: Coverage, name: string) => c.find((x) => x.check === name);
+    // Two runs "in part" can each miss something else, so what this one couldn't see counts too.
+    const newlyBlind = (name: string) => (entry(area.coverage ?? [], name)?.blind ?? []).filter((x) => !entry(before, name)?.blind?.includes(x));
     for (const name of BEHIND.find(([re]) => re.test(f.ruleId))?.[1] ?? []) {
-      const was = before.find((c) => c.check === name);
-      const is = area.coverage?.find((c) => c.check === name);
-      if (was && RANK[is?.state ?? "no"] < RANK[was.state]) return is?.why ?? "the check behind it couldn't run this time";
+      const was = entry(before, name);
+      if (!was) continue;
+      const is = entry(area.coverage ?? [], name);
+      if (RANK[is?.state ?? "no"] < RANK[was.state] || newlyBlind(name).some((x) => x === "*" || x === f.ruleId)) return is?.why ?? "the check behind it couldn't run this time";
     }
-    return null;
+    return entry(before, "Signs of a break-in") && newlyBlind("Signs of a break-in").includes("*") ? "this run had fewer rights than the last one. Run it the way the last one ran" : null;
   }
   const place = f.target.replace(/ \(.*$/, "");
   const failed = area.errors.find((e) => f.target.startsWith(e.target) || e.target.startsWith(place));

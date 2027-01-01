@@ -8,7 +8,7 @@ import type { AreaResult, MapFinding } from "./map-types.ts";
 
 export type AuditGrade = "A" | "B" | "C" | "D" | "F";
 export interface SecurityGrade {
-  /** Null when the patch check couldn't run: a grade without it would mislead. */
+  /** Null when the patch check couldn't run, or ran without the patch lists: a grade without them would mislead. */
   grade: AuditGrade | null;
   why: string;
   /** Checks that didn't run or ran in part. */
@@ -32,7 +32,10 @@ export function securityGrade(results: AreaResult[], findings: MapFinding[]): Se
   if (attacked.length) return { grade: "D", why: `${plural(attacked.length, "thing")} on this machine ${attacked.length === 1 ? "has" : "have"} a flaw attackers are using now. The grade stays at D until ${attacked.length === 1 ? "it is" : "they are"} fixed.`, gaps };
   if (over.length) return { grade: "D", why: `${over[0].target} gets no more security fixes, so the grade stays at D until it is replaced.`, gaps };
   if (mine.some((f) => f.severity === "critical")) return { grade: "D", why: "A hole that hands a stranger the machine holds the grade at D until it is closed.", gaps };
-  if (!coverage.some((c) => c.check === "Missing patches" && c.state !== "no")) return { grade: null, why: `Not graded, because missing patches couldn't be checked: ${coverage.find((c) => c.check === "Missing patches")?.why ?? "no reason given"}.`, gaps };
+  const patches = coverage.find((c) => c.check === "Missing patches");
+  if (!patches || patches.state === "no") return { grade: null, why: `Not graded, because missing patches couldn't be checked: ${patches?.why ?? "no reason given"}.`, gaps };
+  // Windows Update's own record can answer without the lists, but it doesn't say which flaws are under attack, or judge other programs.
+  if (patches.blind?.includes("patch-program-attacked")) return { grade: null, why: `Not graded, because only the patch lists show flaws attackers are using now: ${patches.why}.`, gaps };
   const serious = mine.filter((f) => f.severity === "high");
   if (serious.length) return { grade: "C", why: `${plural(serious.length, "serious problem")} ${serious.length === 1 ? "holds" : "hold"} the grade at C.`, gaps };
   if (mine.length) return { grade: "B", why: "Only smaller updates or settings are left.", gaps };

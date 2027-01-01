@@ -50,7 +50,7 @@ import { buildMapSarif } from "./map-sarif.ts";
 import { startUpdateNotice } from "./update-notice.ts";
 import { folderKey, INDUSTRIES, loadSettings, saveSettings, settingsPath, sharingState, showNoticeIfNeeded, SIZES, type FolderState, type Industry, type SharingReason, type Settings, type Size } from "./share-config.ts";
 
-export const VERSION = "1.6.0";
+export const VERSION = "1.6.1";
 const APP_URL = "https://hardkeel.com/benthic/";
 
 const HELP = `Hard Keel Benthic ${VERSION}

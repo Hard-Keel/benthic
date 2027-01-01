@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.6.1
+
+- **`benthic recheck` is stricter about "fixed".** A check can have several sources, such as the patch lists and Windows Update's own record. When the one that showed a problem didn't answer this time, the problem is now listed under "Couldn't look again", with the reason. Before, it could be counted as fixed. The same goes for a package that now comes from a repository the lists don't cover, a Windows build they can't judge, and a second run with fewer rights than the first.
+- **No security grade on Windows without the patch lists.** Windows Update's own record doesn't say which flaws attackers are using, and it doesn't judge other makers' programs, so a grade from it alone could look better than the machine is. The problems it does show are still listed.
+
 ## 1.6.0
 
 `benthic map` is now a full security audit of this machine, beside its encryption checks. It says what is missing, how an intruder could get in, what to fix first and what it couldn't check, and gives the machine a security grade of its own.
