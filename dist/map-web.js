@@ -7,6 +7,7 @@ import { promises as dns } from "node:dns";
 import { isIP, connect as netConnect } from "node:net";
 import { connect as tlsConnect } from "node:tls";
 import { randomBytes, X509Certificate } from "node:crypto";
+import { certId } from "./key-ids.js";
 import { ALGORITHMS } from "./rules.js";
 import { emptyResult } from "./map-types.js";
 import { CHAIN_ALGORITHM, CHAIN_MAX, chainVerdict } from "./ca-trust.js";
@@ -462,6 +463,9 @@ export async function checkTls(t, log, res, hs = handshake, gap = GAP_MS, probe 
     }
     if (main.cert) {
         const c = certFindings(main.cert, t.host, t.label, main.authorized, main.authError);
+        const id = certId(main.cert);
+        if (id)
+            ((res.clues ??= {}).sites ??= []).push({ id, target: t.label });
         res.findings.push(...c.findings);
         // Only a certificate browsers accept today can stop being accepted; the rest are reported above.
         const v = main.authorized && main.chain?.length ? chainVerdict(main.chain) : null;

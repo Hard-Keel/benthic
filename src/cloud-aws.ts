@@ -8,7 +8,7 @@ import type { ActivityLog } from "./map-activity.ts";
 import type { InventoryItem } from "./inventory.ts";
 import type { MapFinding, MapStrength } from "./map-types.ts";
 import { ALGORITHMS } from "./rules.ts";
-import { awsGlobal, awsRegional, oldTls, plainTraffic, type AwsCtx } from "./cloud-aws-services.ts";
+import { awsGlobal, awsLeakedKeys, awsRegional, oldTls, plainTraffic, type AwsCtx } from "./cloud-aws-services.ts";
 import { CERT_FIX, emptyCloud, failure, KEX_FIX, PKE_FIX, pool, PROFILE, REGION, SAFE_ARG, SIG_FIX, type CloudCall, type CloudResult, type CloudScope, type ProviderOptions } from "./cloud-common.ts";
 
 /** The recommended post-quantum policy for Application and Network Load Balancers (hybrid ML-KEM, TLS 1.2 and 1.3). */
@@ -342,6 +342,8 @@ export async function runAws(scope: NonNullable<CloudScope["aws"]>, log: Activit
     }
     res.result.checked.push(`${tag} CloudFront: ${items.length} distribution${items.length === 1 ? "" : "s"}`);
   }
+  const known = await awsLeakedKeys(ctx, tag, o.leakedKeys ?? []);
+  if (known.length) res.result.clues = { cloudKeys: known };
   const global = await awsGlobal(ctx, tag);
   if (global.length) res.result.checked.push(`${tag} account-wide: ${global.join(", ")}`);
   for (const [service, where] of unoffered) res.result.skipped.push({ target: `${tag} ${service}`, reason: `not offered in ${where.length === 1 ? where[0] : `${where.length} regions (${where.sort().join(", ")})`}` });

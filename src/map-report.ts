@@ -3,22 +3,33 @@
 // The encryption map report: text for the terminal, one self-contained HTML page, and JSON.
 // Written to the customer's own disk. Nothing here is sent anywhere.
 
+import { countsInGrade } from "./beta.ts";
 import { RATING_TITLES, TIER_NOTES, TIER_TITLES, type AreaResult, type MapFinding, type MapStrength, type Rating, type Tier } from "./map-types.ts";
 import { toFinding } from "./map-rank.ts";
 import type { PqcSignal } from "./pqc.ts";
 import { gradeSentence, readinessScore, type ReadinessScore } from "./score.ts";
 import type { CloudKeyAdvice } from "./map-cloud-keys.ts";
 import type { PeopleResult } from "./map-people.ts";
+import { securityGrade, type SecurityGrade } from "./audit-grade.ts";
+import { fixNote } from "./fix-notes.ts";
+import { PATHS_SHOWN, pathsCoverage, type AttackPath } from "./map-paths.ts";
 
 export interface MapExtras {
   cloudKeys: CloudKeyAdvice[];
   people: (PeopleResult & { answeredAt: string }) | null;
+  paths?: AttackPath[];
 }
 
 export interface MapReport {
   tool: "hard-keel-benthic";
   version: string;
   createdAt: string;
+  /** The security grade for this machine, apart from quantum readiness. Null when this machine wasn't checked. */
+  security: SecurityGrade | null;
+  /** Each security check on this machine: done, in part or not, and why. */
+  coverage: NonNullable<AreaResult["coverage"]>;
+  /** Findings joined into the routes an intruder would take, proven ones first. */
+  paths: AttackPath[];
   areas: { area: string; checked: number; skipped: { target: string; reason: string }[]; errors: { target: string; kind: string; message: string }[] }[];
   /** The same readiness score and grade as a repository scan (method v2), over every area checked. */
   score: ReadinessScore;
@@ -52,11 +63,14 @@ export function buildMapReport(results: AreaResult[], ranked: MapFinding[], vers
     tool: "hard-keel-benthic",
     version,
     createdAt: now.toISOString(),
+    security: securityGrade(results, ranked),
+    coverage: [...results.flatMap((r) => r.coverage ?? []), ...pathsCoverage(results)],
+    paths: extras.paths ?? [],
     areas: results.map((r) => ({ area: r.area, checked: r.checked.length, skipped: r.skipped, errors: r.errors.map(({ target, kind, message }) => ({ target, kind, message })) })),
-    score: readinessScore(ranked.map(toFinding), strengthSignals(strengths)),
+    score: readinessScore(ranked.filter((f) => !f.audit && countsInGrade(f)).map(toFinding), strengthSignals(strengths)),
     counts,
     ratings,
-    findings: ranked,
+    findings: ranked.map((f) => { const n = fixNote(f.ruleId); return n ? { ...f, ...n } : f; }),
     strengths,
     accepted,
     cloudKeys: extras.cloudKeys,
@@ -75,12 +89,16 @@ export function peopleSentence(p: NonNullable<MapReport["people"]>): string {
 
 const custodyCount = (r: MapReport, c: CloudKeyAdvice["custody"]) => r.cloudKeys.filter((a) => a.custody === c).length;
 
+export const securitySentence = (s: SecurityGrade) => (s.grade ? `Security of this machine: ${s.grade}. ${s.why}` : `Security of this machine: ${s.why[0].toLowerCase()}${s.why.slice(1)}`);
+const STATE_WORD = { done: "Checked", part: "Checked in part", no: "Not checked" } as const;
+
 /** A grade only means something when at least one place was actually checked. */
 export const nothingChecked = (r: MapReport) => !r.areas.some((a) => a.checked > 0) && !r.findings.length && !r.strengths.length;
 const NOT_GRADED = "Quantum readiness: not graded, because nothing was checked.";
 
 export function mapText(r: MapReport): string {
   const out = ["Hard Keel Benthic · encryption map", "", nothingChecked(r) ? NOT_GRADED : gradeSentence(r.score)];
+  if (r.security) out.push(securitySentence(r.security));
   if (r.people) out.push(peopleSentence(r.people));
   if (r.areas.length) out.push("");
   for (const a of r.areas) {
@@ -89,14 +107,43 @@ export function mapText(r: MapReport): string {
     if (a.errors.length) bits.push(`${a.errors.length} couldn't be checked`);
     out.push(`  ${AREA_TITLES[a.area] ?? a.area}: ${bits.join(", ")}`);
   }
+  if (r.paths.length) {
+    out.push("", r.paths.length === 1 ? "How an intruder could get in and on" : `How an intruder could get in and on (${r.paths.length} ways)`);
+    r.paths.slice(0, PATHS_SHOWN).forEach((p, i) => {
+      out.push(`   ${i + 1}. ${p.proven ? "" : "Possible, not proven: "}${p.title}`);
+      for (const s of p.steps) out.push(`      - ${s.proven ? "" : "Maybe: "}${s.what} (${s.how})`);
+      out.push(`      To stop it: ${p.cut}`);
+    });
+    if (r.paths.length > PATHS_SHOWN) out.push(`   ...and ${r.paths.length - PATHS_SHOWN} more in map.json.`);
+  }
   const total = r.findings.length;
   out.push("", total ? `${total} finding${total === 1 ? "" : "s"} (${ratingsLine(r)}), ranked by what breaks first.` : nothingChecked(r) ? "No scan areas were checked this time." : "Nothing found in the areas checked.");
   for (const t of [1, 2, 3, 4] as Tier[]) {
     const list = r.findings.filter((f) => f.tier === t);
     if (!list.length) continue;
     out.push("", `${t}. ${TIER_TITLES[t]} (${list.length})`, `   ${TIER_NOTES[t]}`);
-    for (const f of list.slice(0, 25)) out.push(`   [${RATING_TITLES[f.rating ?? "low"]}] ${f.target}  ${f.title}`, `      ${f.fix}`);
-    if (list.length > 25) out.push(`   ...and ${list.length - 25} more in the report.`);
+    // One finding to a line. Missing updates, which come by the dozen with one command for all, are told once.
+    const groups = new Map<string, ReturnType<typeof groupFindings>[number]>();
+    for (const g of groupFindings(list.filter((f) => f.audit))) groups.set(`${g.title}\u0000${g.fix}`, g);
+    let shown = 0; // entries, where a group of waiting updates is one
+    let told = 0;
+    for (const f of list) {
+      if (shown >= 25) break;
+      const key = `${f.title}\u0000${f.fix}`;
+      const g = f.audit ? groups.get(key) : undefined;
+      if (f.audit && !g) continue; // told with the first of its kind
+      groups.delete(key);
+      if (!g || g.targets.length === 1) {
+        out.push(`   [${RATING_TITLES[f.rating ?? "low"]}] ${f.target}  ${f.title}`, `      ${f.fix}`);
+        shown++;
+        continue;
+      }
+      const few = g.targets.slice(0, 10);
+      out.push(`   [${RATING_TITLES[g.rating ?? "low"]}] ${g.title} (${g.targets.length} places)`, ...few.map((x) => `      ${x}`), ...(g.targets.length > few.length ? [`      ...and ${g.targets.length - few.length} more, in the report`] : []), `      ${g.fix}`);
+      shown++;
+      told += g.targets.length - 1;
+    }
+    if (list.length > shown + told) out.push(`   ...and ${list.length - shown - told} more in the report.`);
   }
   if (r.strengths.length) {
     out.push("", `Already quantum-safe (${r.strengths.length})`);
@@ -117,6 +164,11 @@ export function mapText(r: MapReport): string {
   if (r.accepted.length) {
     out.push("", `Accepted as known leftovers (${r.accepted.length}), from ${".benthic-ignore"}; not counted in the score`);
     for (const f of r.accepted.slice(0, 10)) out.push(`   ${f.target}  ${f.title}`);
+  }
+  const gaps = r.coverage.filter((c) => c.state !== "done");
+  if (gaps.length) {
+    out.push("", "What this security check didn't cover");
+    for (const c of gaps) out.push(`   ${c.check}: ${STATE_WORD[c.state].toLowerCase()}${c.why ? ` (${c.why})` : ""}`);
   }
   const errors = r.areas.flatMap((a) => a.errors);
   if (errors.length) {
@@ -140,7 +192,7 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 export const LOGO = `<svg class="logo" viewBox="0 0 472 72" role="img" aria-label="Hard Keel"><g class="rings" transform="scale(1.125)" fill="none" stroke="#5aa99d" stroke-width="2.2" stroke-linecap="round"><path d="M 53.01 41.35 A 23 23 0 1 1 24.13 10.39"/><path d="M 17.43 26.70 A 15.5 15.5 0 1 1 40.89 44.70"/><path d="M 29.37 40.08 A 8.5 8.5 0 1 1 36.25 24.64"/></g><g class="dots" transform="scale(1.125)" fill="#5aa99d"><circle cx="32" cy="32" r="2.2"/><circle cx="53.01" cy="41.35" r="1.8"/><circle cx="17.43" cy="26.70" r="1.6"/><circle cx="29.37" cy="40.08" r="1.4"/></g><g class="wm" transform="translate(100,56) scale(0.02685,-0.02685)" fill="currentColor"><path d="M150 0H417V649H1110V0H1377V1490H1110V874H417V1490H150ZM1863 0H2155L2277 369H2834L2961 0H3254L2722 1490H2383ZM2348 584 2411 774C2452 907 2497 1074 2550 1282C2605 1076 2652 911 2696 774L2761 584ZM3739 0H4006V547H4284L4577 0H4876L4553 592C4729 662 4821 811 4821 1013C4821 1297 4639 1490 4296 1490H3739ZM4006 768V1266H4255C4458 1266 4548 1172 4548 1013C4548 855 4458 768 4257 768ZM5865 0C6319 0 6586 281 6586 747C6586 1210 6319 1490 5875 1490H5361V0ZM5628 231V1259H5859C6164 1259 6323 1088 6323 747C6323 403 6164 231 5852 231ZM8053 0H8320V447L8523 668L8975 0H9290L8708 845L9280 1490H8948L8557 1044C8459 930 8386 836 8316 729L8320 1048V1490H8053ZM9779 0H10751V225H10046V641H10695V863H10046V1265H10747V1490H9779ZM11305 0H12277V225H11572V641H12221V863H11572V1265H12273V1490H11305ZM12831 0H13756V225H13098V1490H12831Z"/></g></svg>`;
 
 /** The same problem in many places reads as one item with a list of places. */
-interface Group { area: string; title: string; fix: string; targets: string[]; rating?: Rating }
+interface Group { area: string; title: string; fix: string; targets: string[]; rating?: Rating; interrupts?: string; undo?: string }
 const ORDER: Record<Rating, number> = { high: 0, medium: 1, low: 2 };
 const pill = (r?: Rating) => (r ? `<span class="rate ${r}">${RATING_TITLES[r]}</span>` : "");
 
@@ -148,7 +200,7 @@ export function groupFindings(list: MapFinding[]): Group[] {
   const groups = new Map<string, Group>();
   for (const f of list) {
     const key = `${f.area}\u0000${f.ruleId}\u0000${f.title}\u0000${f.fix}`;
-    const g = groups.get(key) ?? { area: AREA_TITLES[f.area] ?? f.area, title: f.title, fix: f.fix, targets: [], rating: f.rating };
+    const g = groups.get(key) ?? { area: AREA_TITLES[f.area] ?? f.area, title: f.title, fix: f.fix, targets: [], rating: f.rating, ...(f.interrupts ? { interrupts: f.interrupts, undo: f.undo } : {}) };
     g.targets.push(f.target);
     if (f.rating && (!g.rating || ORDER[f.rating] < ORDER[g.rating])) g.rating = f.rating; // a group is as urgent as its most urgent place
     groups.set(key, g);
@@ -164,7 +216,7 @@ const places = (targets: string[]) => {
 };
 
 const item = (g: Group, num: string) =>
-  `<article class="item"><div class="num">${num}</div><div class="body"><h3>${esc(g.title)}</h3><div class="meta">${pill(g.rating)}${esc(g.area)}${g.targets.length > 1 ? ` · ${g.targets.length} places` : ""}</div>${places(g.targets)}<p class="fix"><span class="label">How to fix</span>${esc(g.fix)}</p></div></article>`;
+  `<article class="item"><div class="num">${num}</div><div class="body"><h3>${esc(g.title)}</h3><div class="meta">${pill(g.rating)}${esc(g.area)}${g.targets.length > 1 ? ` · ${g.targets.length} places` : ""}</div>${places(g.targets)}<p class="fix"><span class="label">How to fix</span>${esc(g.fix)}</p>${g.interrupts ? `<p class="aside"><strong>May interrupt:</strong> ${esc(g.interrupts)} <strong>To undo:</strong> ${esc(g.undo ?? "")}</p>` : ""}</div></article>`;
 
 const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 const longDate = (iso: string) => new Date(iso).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
@@ -180,6 +232,16 @@ export function mapHtml(r: MapReport, activity: string[]): string {
   const verdict = graded
     ? `<div class="verdict"><div class="badge ${tone(g.grade)}">${esc(g.grade)}</div><div><div class="score">Quantum readiness <strong>${g.score}</strong><span class="of">/100</span></div><p>${esc(gradeSentence(g).replace(/^Quantum readiness: [^.]+\.\s*/, ""))}</p></div></div>`
     : `<div class="verdict"><div class="badge">–</div><div><div class="score">Quantum readiness not graded</div><p>Nothing was checked, so there is nothing to grade.</p></div></div>`;
+  const sec = r.security;
+  const securityVerdict = sec
+    ? `<div class="verdict"><div class="badge ${sec.grade ? tone(sec.grade) : ""}">${sec.grade ?? "–"}</div><div><div class="score">Security of this machine</div><p>${esc(sec.why)}</p></div></div>`
+    : "";
+  const coverage = r.coverage.length
+    ? `<section><h2>What the security check covered</h2><p class="note">A clean result only speaks for what was checked.</p><ul class="plain">${r.coverage.map((c) => `<li><strong>${esc(c.check)}</strong><span class="sub2">${STATE_WORD[c.state]}${c.why ? `: ${esc(c.why)}` : ""}</span>${c.against ? `<span class="sub2">Compared ${esc(c.against)}</span>` : ""}</li>`).join("")}</ul></section>`
+    : "";
+  const paths = r.paths.length
+    ? `<section class="paths"><h2>How an intruder could get in and on</h2><p class="note">Each step was joined to the next because both name the same key, port, account or folder. Steps marked maybe depend on something Benthic couldn't see, and don't count toward the grade.</p>${r.paths.slice(0, PATHS_SHOWN).map((x, i) => `<article class="item"><div class="num">${i + 1}</div><div class="body"><h3>${esc(x.title)}</h3><div class="meta">${x.proven ? "Every step proven" : "Possible, not proven"}</div><ol class="steps">${x.steps.map((s) => `<li>${s.proven ? "" : "<em>Maybe:</em> "}${esc(s.what)}<span class="sub2">${esc(s.how)}</span></li>`).join("")}</ol><p class="fix"><strong>To break it:</strong> ${esc(x.cut)}</p></div></article>`).join("")}${r.paths.length > PATHS_SHOWN ? `<p class="note">${r.paths.length - PATHS_SHOWN} more ${r.paths.length - PATHS_SHOWN === 1 ? "is" : "are"} listed in map.json.</p>` : ""}</section>`
+    : "";
   const p = r.people;
   const peopleVerdict = p
     ? `<div class="verdict small"><div class="badge ${p.score >= 90 ? "good" : p.score >= 60 ? "ok" : "bad"}">${p.score}</div><div><div class="score">People and process <strong>${p.inPlace}</strong><span class="of"> of ${p.answered} in place</span></div><p>From your own answers to the checklist, scored on their own.</p></div></div>`
@@ -282,6 +344,8 @@ h3{font-size:17px;margin:0;font-weight:600;line-height:1.4}
 .places{display:flex;flex-wrap:wrap;gap:4px 14px;margin:8px 0 0;font:13px/1.5 "IBM Plex Mono",ui-monospace,"Cascadia Mono",Consolas,Menlo,monospace;color:var(--muted);word-break:break-all}
 .places .more{font-family:inherit;color:var(--faint)}
 .item .fix{margin:12px 0 0;color:var(--fg)}
+.item .aside{margin:8px 0 0;font-size:14px;color:var(--muted)}
+ol.steps{margin:10px 0 0;padding-left:20px}ol.steps li{margin:6px 0}
 ul.plain{list-style:none;margin:0;padding:0}
 ul.plain>li{padding:14px 0;border-top:1px solid var(--line)}
 ul.plain ul{margin:6px 0 0;padding-left:18px;color:var(--muted);font-size:14px}
@@ -318,12 +382,14 @@ footer{margin-top:36pt;break-inside:avoid}
 <h1>Encryption map</h1>
 <p class="sub">Prepared ${esc(longDate(r.createdAt))} with Hard Keel Benthic ${esc(r.version)}</p>
 ${verdict}
+${securityVerdict}
 ${peopleVerdict}
 ${stats}
 ${ratingLine}
 ${checkedLine}
 <div class="actions"><button type="button" onclick="window.print()">Save as PDF</button><span class="hint">In the print window, choose Save as PDF.</span></div>
 </div>
+${paths}
 ${firstSection}
 ${findingsIntro}
 ${tiers}
@@ -331,6 +397,7 @@ ${strengths}
 ${cloud}
 ${people}
 ${accepted}
+${coverage}
 <section><h2>What was checked</h2><ul class="plain">${areas || "<li>Nothing this time.</li>"}</ul></section>
 <section class="about"><h2>About this report</h2><p>Benthic uses look-only checks: normal connections and local settings, with no logins, changes or attack traffic. Findings are ranked by what breaks first: weak encryption that is unsafe today, then traffic that could be recorded now and decrypted later, then long-lived signatures, then everything else that uses RSA or elliptic curves.</p><p>The grade uses Hard Keel method v${esc(g.method)}, the same as a code scan. This report was created on your computer and stays there unless you share it. It names your systems, so treat it as confidential.</p></section>
 <details><summary>Activity log (${activity.length} entries)</summary><pre>${esc(activity.join("\n"))}</pre></details>

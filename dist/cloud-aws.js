@@ -4,7 +4,7 @@
 // and the rest of the services in cloud-aws-services.ts.
 // Read-only: list, describe and get calls through the AWS CLI, with the profile and sign-in it already has.
 import { ALGORITHMS } from "./rules.js";
-import { awsGlobal, awsRegional, oldTls, plainTraffic } from "./cloud-aws-services.js";
+import { awsGlobal, awsLeakedKeys, awsRegional, oldTls, plainTraffic } from "./cloud-aws-services.js";
 import { CERT_FIX, emptyCloud, failure, KEX_FIX, PKE_FIX, pool, PROFILE, REGION, SAFE_ARG, SIG_FIX } from "./cloud-common.js";
 /** The recommended post-quantum policy for Application and Network Load Balancers (hybrid ML-KEM, TLS 1.2 and 1.3). */
 export const ELB_PQ_POLICY = "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09";
@@ -345,6 +345,9 @@ export async function runAws(scope, log, o) {
         }
         res.result.checked.push(`${tag} CloudFront: ${items.length} distribution${items.length === 1 ? "" : "s"}`);
     }
+    const known = await awsLeakedKeys(ctx, tag, o.leakedKeys ?? []);
+    if (known.length)
+        res.result.clues = { cloudKeys: known };
     const global = await awsGlobal(ctx, tag);
     if (global.length)
         res.result.checked.push(`${tag} account-wide: ${global.join(", ")}`);

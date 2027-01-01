@@ -1148,7 +1148,8 @@ export function imageScanInput(img: LoadedImage, label: string): ImageScanInput 
   // SSH server settings and host keys, and the OpenSSL policy, as map checks them on a machine.
   const ssh = pkgs.find((p) => /^openssh(-server)?$/.test(p.name)) ?? pkgs.find((p) => /^openssh/.test(p.name));
   const host = runHost(new ActivityLog(), imageHostIO(fs, ssh?.version));
-  const hostFindings = host.findings.map((f) => {
+  // Missing patches are judged for a machine that runs, not yet for an image.
+  const hostFindings = host.findings.filter((f) => !f.audit).map((f) => {
     const file = norm(f.target);
     // Point at the setting where there is one, otherwise the file's first line.
     const lines = (fs.read(file) ?? "").split(/\r?\n/);

@@ -32,6 +32,7 @@ export function rank(findings) {
         return { ...f, ...(small ? { fix: `${f.fix} ${CERT_STOPGAP}` } : {}), tier, rating: ratingOf(f, tier) };
     })
         .sort((a, b) => a.tier - b.tier ||
+        Number(!!b.attacked) - Number(!!a.attacked) ||
         RATE[a.rating] - RATE[b.rating] ||
         (a.tier === 1 ? 0 : lastYear(a) - lastYear(b)) ||
         Number(b.internetFacing) - Number(a.internetFacing) ||

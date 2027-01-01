@@ -38,6 +38,7 @@ export function rank(findings: MapFinding[]): MapFinding[] {
     .sort(
       (a, b) =>
         a.tier - b.tier ||
+        Number(!!b.attacked) - Number(!!a.attacked) ||
         RATE[a.rating] - RATE[b.rating] ||
         (a.tier === 1 ? 0 : lastYear(a) - lastYear(b)) ||
         Number(b.internetFacing) - Number(a.internetFacing) ||

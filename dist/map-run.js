@@ -11,15 +11,20 @@ import { buildCbom } from "./cbom.js";
 import { buildMapSarif } from "./map-sarif.js";
 import { ActivityLog } from "./map-activity.js";
 import { CARDS, cardText } from "./map-areas.js";
-import { runHost } from "./map-host.js";
+import { realIO, runHost } from "./map-host.js";
+import { patchListFor } from "./map-patches.js";
+import { codeClues, joinPaths } from "./map-paths.js";
+import { loadPatchData } from "./patch-data.js";
 import { fromCodeFinding, rank, toFinding } from "./map-rank.js";
 import { buildMapReport, mapHtml, mapText } from "./map-report.js";
 import { emptyResult } from "./map-types.js";
 import { cloudKeyAdvice } from "./map-cloud-keys.js";
 import { parseCloudScope, PROVIDER_NAMES, PROVIDERS, runCloud } from "./map-cloud.js";
 import { isPrivateRange, machineRanges, parseRange, realNetIO, runNetwork, suggestedRanges } from "./map-network.js";
+import { compareRuns, steady } from "./recheck.js";
+import { securityGrade } from "./audit-grade.js";
 import { askPeople, parseAnswers, QUESTIONS, scorePeople } from "./map-people.js";
-import { proofRecord, runWeb } from "./map-web.js";
+import { parseTarget, proofRecord, runWeb } from "./map-web.js";
 import { scanFiles } from "./scan.js";
 import { INDUSTRIES, SIZES } from "./share-config.js";
 import { walkFolder } from "./walk.js";
@@ -148,6 +153,8 @@ export async function askProfile(p, s, write) {
     s.profileAsked = true;
 }
 export const PEOPLE_FILE = "people.json";
+/** What the last run was allowed to look at. */
+export const LAST_RUN_FILE = "last-run.json";
 function loadPeople(outDir) {
     try {
         const v = JSON.parse(readFileSync(join(outDir, PEOPLE_FILE), "utf8"));
@@ -157,6 +164,154 @@ function loadPeople(outDir) {
     catch {
         return null;
     }
+}
+/** Runs the approved areas and joins what they found. */
+async function lookAt(scope, log, o, write) {
+    const results = [];
+    const ignored = {};
+    const pqcCounts = {};
+    const inventory = [];
+    const cloudKeys = [];
+    const leakedAws = [];
+    if (scope.areas.code) {
+        const res = emptyResult("code");
+        for (const folder of scope.areas.code.folders.length ? scope.areas.code.folders : ["."]) {
+            const dir = resolve(o.cwd, folder);
+            log.record("code", dir, "read source and config files");
+            try {
+                const walked = walkFolder(dir);
+                for (const u of walked.unreadable)
+                    res.errors.push({ area: "code", target: `${folder}/${u.path}`.replace(/^\.\//, ""), kind: u.reason === "permission denied" ? "permission" : "read", message: `couldn't read (${u.reason})` });
+                const { findings, pqc, filesScanned, inventory: inv } = scanFiles(walked.files);
+                inventory.push(...inv);
+                for (const f of walked.files)
+                    for (const a of cloudKeyAdvice(f.path, f.content))
+                        cloudKeys.push({ ...a, target: `${folder}/${a.target}`.replace(/^\.\//, "") });
+                const ign = ignoreFileIn(dir, existsSync);
+                const { kept, ignored: ig } = applyIgnore(findings, existsSync(ign) ? parseIgnore(readFileSync(ign, "utf8")) : []);
+                for (const [k, n] of Object.entries(ig))
+                    ignored[k] = (ignored[k] ?? 0) + n;
+                res.findings.push(...kept.map((f) => fromCodeFinding(f, pqc)));
+                const clues = codeClues(walked.files, kept);
+                ((res.clues ??= {}).keys ??= []).push(...clues.keys);
+                leakedAws.push(...clues.aws);
+                for (const s of pqc)
+                    pqcCounts[s.algorithm] = (pqcCounts[s.algorithm] ?? 0) + 1;
+                res.checked.push(`${folder} (${filesScanned} files)`);
+            }
+            catch (e) {
+                res.errors.push({ area: "code", target: folder, kind: "read", message: e instanceof Error ? e.message : String(e) });
+            }
+        }
+        results.push(res);
+    }
+    if (scope.areas.web) {
+        const token = scope.ownershipToken ?? o.settings.ownershipToken;
+        const res = await runWeb(scope.areas.web.targets, log, { version: o.version, ...o.web, token });
+        results.push(res);
+        if (res.unproved.length) {
+            write("\nSome addresses were skipped because their domain isn't proved yet. To prove one, add this DNS record, then run again:\n");
+            for (const d of res.unproved) {
+                const r = proofRecord(d, token);
+                write(`  ${r.name}  TXT  "${r.value}"\n`);
+            }
+            write("One record covers the domain and everything under it.\n");
+        }
+        if (res.dnsFailed.length) {
+            write(`\nCouldn't look up the ownership record for ${res.dnsFailed.join(", ")} because DNS didn't answer, so ${res.dnsFailed.length === 1 ? "it was" : "they were"} skipped. Check this machine's DNS settings, then run again.\n`);
+        }
+    }
+    if (scope.areas.network)
+        results.push(await runNetwork(scope.areas.network, log, o.network));
+    if (scope.areas.host) {
+        const io = o.hostIO ?? realIO;
+        const list = patchListFor(io);
+        const from = o.patches ?? (o.hostIO ? { offline: true } : {});
+        const patches = list ? await loadPatchData(list, from) : undefined;
+        if (list && patches && "data" in patches)
+            log.record("host", list, patches.data.from === "download" ? "downloaded Hard Keel's patch list for this system and CISA's list; nothing about this machine was sent" : `used the patch lists from ${patches.data.issuedAt.slice(0, 10)}`);
+        results.push(runHost(log, io, patches));
+    }
+    if (scope.areas.cloud) {
+        write("\nReading cloud account settings, read-only. This can take a few minutes.\n");
+        const c = await runCloud(scope.areas.cloud, log, { ...o.cloud, leakedKeys: leakedAws });
+        for (const n of c.notes)
+            write(`  Checked ${n}\n`);
+        results.push(c.result);
+        inventory.push(...c.inventory);
+    }
+    const joined = joinPaths(results);
+    for (const f of joined.findings)
+        results.find((r) => r.area === f.area)?.findings.push(f);
+    // Known leftovers the person accepted in .benthic-ignore (websites and this machine; code was handled per folder).
+    const ignorePath = ignoreFileIn(o.cwd, existsSync);
+    const entries = existsSync(ignorePath) ? parseIgnore(readFileSync(ignorePath, "utf8")) : [];
+    const accepted = [];
+    for (const r of results) {
+        if (r.area === "code" || !entries.length)
+            continue;
+        const a = applyIgnoreTargets(r.findings, entries);
+        r.findings = a.kept;
+        accepted.push(...a.accepted);
+        for (const f of a.accepted)
+            ignored[f.ruleId] = (ignored[f.ruleId] ?? 0) + 1;
+    }
+    return { results, joined, accepted, ignored, pqcCounts, inventory, cloudKeys };
+}
+/** The approved areas, cut down to the places where the last run found something. */
+export function narrowScope(scope, findings) {
+    const open = new Set(findings.map((f) => f.area));
+    // A key in the code that opens something is only shown again when both sides are looked at.
+    if (findings.some((f) => /leaked-key/.test(f.ruleId)))
+        open.add("code");
+    const areas = {};
+    if (scope.areas.code && open.has("code"))
+        areas.code = scope.areas.code;
+    if (scope.areas.host && open.has("host"))
+        areas.host = {};
+    if (scope.areas.web && open.has("web")) {
+        const places = findings.filter((f) => f.area === "web").map((f) => f.target);
+        const targets = scope.areas.web.targets.filter((t) => { const p = parseTarget(t); return !("error" in p) && places.some((x) => x.startsWith(p.label) || x.includes(p.host)); });
+        areas.web = { targets: targets.length ? targets : scope.areas.web.targets };
+    }
+    if (scope.areas.network && open.has("network")) {
+        const mine = findings.filter((f) => f.area === "network");
+        const ips = [...new Set(mine.map((f) => /^\d+\.\d+\.\d+\.\d+/.exec(f.target)?.[0]).filter((x) => Boolean(x)))];
+        // What the router forwards is the router's to say, so then the whole range is asked again.
+        const whole = mine.some((f) => /forward|internet/.test(f.ruleId)) || ips.length > 16 || !ips.length;
+        const within = (r) => { const x = parseRange(r); return "error" in x ? [] : ips.filter((ip) => { const i = parseRange(ip); return !("error" in i) && i.start >= x.start && i.end <= x.end; }); };
+        const n = scope.areas.network;
+        areas.network = whole ? n : { ...n, ranges: (n.ranges ?? []).flatMap(within), routed: (n.routed ?? []).flatMap(within) };
+    }
+    if (scope.areas.cloud && open.has("cloud"))
+        areas.cloud = scope.areas.cloud;
+    return { ...scope, areas };
+}
+/** benthic recheck. Returns null when there is no earlier run to compare with. */
+export async function runRecheck(o) {
+    const write = o.write ?? ((t) => process.stderr.write(t));
+    let last;
+    let scope;
+    try {
+        last = JSON.parse(readFileSync(join(o.outDir, "map.json"), "utf8"));
+        scope = parseScope(readFileSync(join(o.outDir, LAST_RUN_FILE), "utf8"));
+    }
+    catch {
+        return null;
+    }
+    if (!Array.isArray(last.findings) || "error" in scope)
+        return null;
+    const narrow = narrowScope(scope, last.findings);
+    const log = new ActivityLog(join(o.outDir, "recheck.log"));
+    const { results, accepted } = await lookAt(narrow, log, { ...o, interactive: false, sharingOn: false }, write);
+    const findings = rank(results.flatMap((r) => r.findings));
+    // Accepted since then: no longer counted, so neither open nor fixed.
+    const settled = new Set(accepted.map(steady));
+    const recheck = compareRuns({ findings: last.findings.filter((f) => !settled.has(steady(f))), coverage: last.coverage }, { findings, results });
+    const since = String(last.createdAt ?? "").slice(0, 10);
+    const out = { recheck, since, before: last.security?.grade ?? null, after: securityGrade(results, findings)?.grade ?? null };
+    writeFileSync(join(o.outDir, "recheck.json"), JSON.stringify({ tool: "hard-keel-benthic", version: o.version, createdAt: new Date().toISOString(), since, security: { before: out.before, after: out.after }, ...recheck }, null, 2) + "\n");
+    return out;
 }
 export async function runMap(o) {
     const write = o.write ?? ((t) => process.stderr.write(t));
@@ -213,83 +368,11 @@ export async function runMap(o) {
     const logPath = join(o.outDir, "activity.log");
     writeFileSync(logPath, "");
     const log = new ActivityLog(logPath);
-    const results = [];
-    const ignored = {};
-    const pqcCounts = {};
-    const inventory = [];
-    const cloudKeys = [];
-    if (scope.areas.code) {
-        const res = emptyResult("code");
-        for (const folder of scope.areas.code.folders.length ? scope.areas.code.folders : ["."]) {
-            const dir = resolve(o.cwd, folder);
-            log.record("code", dir, "read source and config files");
-            try {
-                const walked = walkFolder(dir);
-                for (const u of walked.unreadable)
-                    res.errors.push({ area: "code", target: `${folder}/${u.path}`.replace(/^\.\//, ""), kind: u.reason === "permission denied" ? "permission" : "read", message: `couldn't read (${u.reason})` });
-                const { findings, pqc, filesScanned, inventory: inv } = scanFiles(walked.files);
-                inventory.push(...inv);
-                for (const f of walked.files)
-                    for (const a of cloudKeyAdvice(f.path, f.content))
-                        cloudKeys.push({ ...a, target: `${folder}/${a.target}`.replace(/^\.\//, "") });
-                const ign = ignoreFileIn(dir, existsSync);
-                const { kept, ignored: ig } = applyIgnore(findings, existsSync(ign) ? parseIgnore(readFileSync(ign, "utf8")) : []);
-                for (const [k, n] of Object.entries(ig))
-                    ignored[k] = (ignored[k] ?? 0) + n;
-                res.findings.push(...kept.map((f) => fromCodeFinding(f, pqc)));
-                for (const s of pqc)
-                    pqcCounts[s.algorithm] = (pqcCounts[s.algorithm] ?? 0) + 1;
-                res.checked.push(`${folder} (${filesScanned} files)`);
-            }
-            catch (e) {
-                res.errors.push({ area: "code", target: folder, kind: "read", message: e instanceof Error ? e.message : String(e) });
-            }
-        }
-        results.push(res);
-    }
-    if (scope.areas.web) {
-        const token = scope.ownershipToken ?? o.settings.ownershipToken;
-        const res = await runWeb(scope.areas.web.targets, log, { version: o.version, ...o.web, token });
-        results.push(res);
-        if (res.unproved.length) {
-            write("\nSome addresses were skipped because their domain isn't proved yet. To prove one, add this DNS record, then run again:\n");
-            for (const d of res.unproved) {
-                const r = proofRecord(d, token);
-                write(`  ${r.name}  TXT  "${r.value}"\n`);
-            }
-            write("One record covers the domain and everything under it.\n");
-        }
-        if (res.dnsFailed.length) {
-            write(`\nCouldn't look up the ownership record for ${res.dnsFailed.join(", ")} because DNS didn't answer, so ${res.dnsFailed.length === 1 ? "it was" : "they were"} skipped. Check this machine's DNS settings, then run again.\n`);
-        }
-    }
-    if (scope.areas.network)
-        results.push(await runNetwork(scope.areas.network, log, o.network));
-    if (scope.areas.host)
-        results.push(runHost(log, o.hostIO));
-    if (scope.areas.cloud) {
-        write("\nReading cloud account settings, read-only. This can take a few minutes.\n");
-        const c = await runCloud(scope.areas.cloud, log, o.cloud);
-        for (const n of c.notes)
-            write(`  Checked ${n}\n`);
-        results.push(c.result);
-        inventory.push(...c.inventory);
-    }
-    // Known leftovers the person accepted in .benthic-ignore (websites and this machine; code was handled per folder).
-    const ignorePath = ignoreFileIn(o.cwd, existsSync);
-    const entries = existsSync(ignorePath) ? parseIgnore(readFileSync(ignorePath, "utf8")) : [];
-    const accepted = [];
-    for (const r of results) {
-        if (r.area === "code" || !entries.length)
-            continue;
-        const a = applyIgnoreTargets(r.findings, entries);
-        r.findings = a.kept;
-        accepted.push(...a.accepted);
-        for (const f of a.accepted)
-            ignored[f.ruleId] = (ignored[f.ruleId] ?? 0) + 1;
-    }
+    const { results, joined, accepted, ignored, pqcCounts, inventory, cloudKeys } = await lookAt(scope, log, o, write);
+    // What was approved, so that a recheck asks for nothing new. It stays beside the report.
+    writeFileSync(join(o.outDir, LAST_RUN_FILE), JSON.stringify({ ...scope, people: undefined }, null, 2) + "\n");
     const ranked = rank(results.flatMap((r) => r.findings));
-    const report = buildMapReport(results, ranked, o.version, new Date(), accepted, { cloudKeys, people: people ? { answeredAt: people.answeredAt, ...scorePeople(people.answers) } : null });
+    const report = buildMapReport(results, ranked, o.version, new Date(), accepted, { cloudKeys, people: people ? { answeredAt: people.answeredAt, ...scorePeople(people.answers) } : null, paths: joined.paths });
     writeFileSync(join(o.outDir, "map.json"), JSON.stringify(report, null, 2) + "\n");
     writeFileSync(join(o.outDir, "map.html"), mapHtml(report, log.entries));
     writeFileSync(join(o.outDir, "map.cbom.json"), JSON.stringify(buildCbom(ranked.map(toFinding), { repo: "encryption map", toolVersion: o.version }, inventory), null, 2) + "\n");

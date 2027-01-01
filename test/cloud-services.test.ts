@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ActivityLog } from "../src/map-activity.ts";
 import { cloudFront, redirectsToHttps } from "../src/cloud-aws.ts";
-import { apigwFindings, apigwPolicy, cache, certFromPem, openSearch, pemKey, privateCa, rdsInstance, requiresTls, transferServer } from "../src/cloud-aws-services.ts";
+import { apigwFindings, apigwPolicy, cache, certFromPem, openSearch, pemKey, privateCa, rdsInstance, requiresTls, transferServer, awsSignIn } from "../src/cloud-aws-services.ts";
 import { redisCache, storageAccount, webApp } from "../src/cloud-azure-services.ts";
 import { gcpPolicy, sqlInstance, targetProxy } from "../src/cloud-gcp-services.ts";
 import { allowed, commandOf, runCloud, type CloudCall, type CloudRunner, type CloudTool } from "../src/map-cloud.ts";
@@ -52,6 +52,24 @@ function fakeCloud(answers: Record<string, Answer>): { runner: CloudRunner; call
   };
   return { runner, calls };
 }
+
+test("AWS: who can sign in with a password alone", async () => {
+  const found: any[] = [];
+  const asked: string[] = [];
+  const answer: Record<string, unknown> = {
+    "get-account-summary": { SummaryMap: { AccountMFAEnabled: 0, AccountAccessKeysPresent: 1 } },
+    "list-users": { Users: [{ UserName: "alex", PasswordLastUsed: "2026-12-30T00:00:00Z" }, { UserName: "old", PasswordLastUsed: "2025-01-02T00:00:00Z" }, { UserName: "robot", CreateDate: "2020-01-01T00:00:00Z" }, { UserName: "x; rm" }] },
+  };
+  const ctx = { now: new Date("2027-01-01T00:00:00Z"), inv: () => {}, push: (f: any) => { if (f) found.push(f); }, svc: async (_s: string, _t: string, args: string[]) => {
+    asked.push(args.join(" "));
+    if (args[1] === "get-login-profile") return args[3] === "robot" ? { absent: true } : { LoginProfile: { UserName: args[3] } };
+    if (args[1] === "list-mfa-devices") return { MFADevices: args[3] === "alex" ? [{ SerialNumber: "x" }] : [] };
+    return answer[args[1]];
+  } } as any;
+  assert.deepEqual(await awsSignIn(ctx, "AWS 1"), ["2 of 3 accounts with a console password"]);
+  assert.deepEqual(found.map((f) => `${f.ruleId} ${f.severity} ${f.target}`), ["cloud-root-no-mfa critical AWS 1 root account", "cloud-root-key high AWS 1 root account", "cloud-user-no-mfa high AWS 1 IAM user old", "cloud-user-unused medium AWS 1 IAM user old"]);
+  assert.ok(!asked.some((a) => a.includes("rm")));
+});
 
 test("aws services: API Gateway policies", () => {
   assert.deepEqual(apigwPolicy("TLS_1_0"), { min: "1.0", pq: false });
