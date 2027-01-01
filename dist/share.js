@@ -56,7 +56,13 @@ export const MAP_ALGORITHMS = ["TLS key exchange", "SSH key exchange", "SSH host
     // Livewire, in a composer.lock (livewire.ts).
     "Livewire without the December 2026 fix",
     // Joined from the other December branches.
-    "Web server open to break-ins", "Sign of a break-in", "Page that takes orders", "Script page to check", "Unusual page ending", "Database backup in a web folder", "ASP.NET machine key"];
+    "Web server open to break-ins", "Sign of a break-in", "Page that takes orders", "Script page to check", "Unusual page ending", "Database backup in a web folder", "ASP.NET machine key",
+    // Missing patches (map-patches.ts). Only counts are shared, never a package, a version or a CVE number.
+    "Missing security update", "Flaw under attack, fix waiting", "System without security fixes",
+    // Ways in (map-ways-in.ts).
+    "Risky sign-in setting", "Administrator account to check", "Service open to the network", "Firewall off", "Backups within reach", "Leaked key that works", "Sign of a break-in",
+    // Printers and storage (map-documents.ts).
+    "Documents open to the network", "Old device firmware"];
 /** Algorithm names a summary may carry, besides "other". The service checks against the same set. */
 export const KNOWN_ALGORITHMS = new Set([...Object.keys(ALGORITHMS), ...MAP_ALGORITHMS, ...PQC_NAMES]);
 /** The shape of a rule id: lower case, digits and hyphens. No spaces, dots or slashes, so no host names or addresses. */

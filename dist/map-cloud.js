@@ -21,10 +21,12 @@ export async function runCloud(scope, log, o = {}) {
         all.result.errors.push(...r.result.errors);
         all.result.checked.push(...r.result.checked);
         all.result.skipped.push(...r.result.skipped);
+        if (r.result.clues?.cloudKeys)
+            ((all.result.clues ??= {}).cloudKeys ??= []).push(...r.result.clues.cloudKeys);
         all.inventory.push(...r.inventory);
         all.notes.push(...r.notes);
     };
-    const opts = { runner, concurrency: o.concurrency ?? 4, now: o.now ?? new Date(), ociConfig: o.ociConfig };
+    const opts = { runner, concurrency: o.concurrency ?? 4, now: o.now ?? new Date(), ociConfig: o.ociConfig, leakedKeys: o.leakedKeys };
     if (scope.aws)
         merge(await runAws(scope.aws, log, opts));
     if (scope.azure)

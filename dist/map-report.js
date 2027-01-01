@@ -2,9 +2,13 @@
 // Copyright 2026 Hard Keel (https://hardkeel.com)
 // The encryption map report: text for the terminal, one self-contained HTML page, and JSON.
 // Written to the customer's own disk. Nothing here is sent anywhere.
+import { countsInGrade } from "./beta.js";
 import { RATING_TITLES, TIER_NOTES, TIER_TITLES } from "./map-types.js";
 import { toFinding } from "./map-rank.js";
 import { gradeSentence, readinessScore } from "./score.js";
+import { securityGrade } from "./audit-grade.js";
+import { fixNote } from "./fix-notes.js";
+import { PATHS_SHOWN, pathsCoverage } from "./map-paths.js";
 /** Post-quantum methods already in use count toward the score the same way they do in a code scan. */
 function strengthSignals(strengths) {
     return strengths.map((s) => ({ algorithm: s.algorithm, use: /DSA/.test(s.algorithm) ? "signature" : "key-establishment", file: s.target, line: 0 }));
@@ -22,11 +26,14 @@ export function buildMapReport(results, ranked, version, now = new Date(), accep
         tool: "hard-keel-benthic",
         version,
         createdAt: now.toISOString(),
+        security: securityGrade(results, ranked),
+        coverage: [...results.flatMap((r) => r.coverage ?? []), ...pathsCoverage(results)],
+        paths: extras.paths ?? [],
         areas: results.map((r) => ({ area: r.area, checked: r.checked.length, skipped: r.skipped, errors: r.errors.map(({ target, kind, message }) => ({ target, kind, message })) })),
-        score: readinessScore(ranked.map(toFinding), strengthSignals(strengths)),
+        score: readinessScore(ranked.filter((f) => !f.audit && countsInGrade(f)).map(toFinding), strengthSignals(strengths)),
         counts,
         ratings,
-        findings: ranked,
+        findings: ranked.map((f) => { const n = fixNote(f.ruleId); return n ? { ...f, ...n } : f; }),
         strengths,
         accepted,
         cloudKeys: extras.cloudKeys,
@@ -41,11 +48,15 @@ export function peopleSentence(p) {
     return `People and process: ${p.inPlace} of ${p.answered} in place (${p.score}/100), answered ${p.answeredAt}.`;
 }
 const custodyCount = (r, c) => r.cloudKeys.filter((a) => a.custody === c).length;
+export const securitySentence = (s) => (s.grade ? `Security of this machine: ${s.grade}. ${s.why}` : `Security of this machine: ${s.why[0].toLowerCase()}${s.why.slice(1)}`);
+const STATE_WORD = { done: "Checked", part: "Checked in part", no: "Not checked" };
 /** A grade only means something when at least one place was actually checked. */
 export const nothingChecked = (r) => !r.areas.some((a) => a.checked > 0) && !r.findings.length && !r.strengths.length;
 const NOT_GRADED = "Quantum readiness: not graded, because nothing was checked.";
 export function mapText(r) {
     const out = ["Hard Keel Benthic · encryption map", "", nothingChecked(r) ? NOT_GRADED : gradeSentence(r.score)];
+    if (r.security)
+        out.push(securitySentence(r.security));
     if (r.people)
         out.push(peopleSentence(r.people));
     if (r.areas.length)
@@ -58,6 +69,17 @@ export function mapText(r) {
             bits.push(`${a.errors.length} couldn't be checked`);
         out.push(`  ${AREA_TITLES[a.area] ?? a.area}: ${bits.join(", ")}`);
     }
+    if (r.paths.length) {
+        out.push("", r.paths.length === 1 ? "How an intruder could get in and on" : `How an intruder could get in and on (${r.paths.length} ways)`);
+        r.paths.slice(0, PATHS_SHOWN).forEach((p, i) => {
+            out.push(`   ${i + 1}. ${p.proven ? "" : "Possible, not proven: "}${p.title}`);
+            for (const s of p.steps)
+                out.push(`      - ${s.proven ? "" : "Maybe: "}${s.what} (${s.how})`);
+            out.push(`      To stop it: ${p.cut}`);
+        });
+        if (r.paths.length > PATHS_SHOWN)
+            out.push(`   ...and ${r.paths.length - PATHS_SHOWN} more in map.json.`);
+    }
     const total = r.findings.length;
     out.push("", total ? `${total} finding${total === 1 ? "" : "s"} (${ratingsLine(r)}), ranked by what breaks first.` : nothingChecked(r) ? "No scan areas were checked this time." : "Nothing found in the areas checked.");
     for (const t of [1, 2, 3, 4]) {
@@ -65,10 +87,32 @@ export function mapText(r) {
         if (!list.length)
             continue;
         out.push("", `${t}. ${TIER_TITLES[t]} (${list.length})`, `   ${TIER_NOTES[t]}`);
-        for (const f of list.slice(0, 25))
-            out.push(`   [${RATING_TITLES[f.rating ?? "low"]}] ${f.target}  ${f.title}`, `      ${f.fix}`);
-        if (list.length > 25)
-            out.push(`   ...and ${list.length - 25} more in the report.`);
+        // One finding to a line. Missing updates, which come by the dozen with one command for all, are told once.
+        const groups = new Map();
+        for (const g of groupFindings(list.filter((f) => f.audit)))
+            groups.set(`${g.title}\u0000${g.fix}`, g);
+        let shown = 0; // entries, where a group of waiting updates is one
+        let told = 0;
+        for (const f of list) {
+            if (shown >= 25)
+                break;
+            const key = `${f.title}\u0000${f.fix}`;
+            const g = f.audit ? groups.get(key) : undefined;
+            if (f.audit && !g)
+                continue; // told with the first of its kind
+            groups.delete(key);
+            if (!g || g.targets.length === 1) {
+                out.push(`   [${RATING_TITLES[f.rating ?? "low"]}] ${f.target}  ${f.title}`, `      ${f.fix}`);
+                shown++;
+                continue;
+            }
+            const few = g.targets.slice(0, 10);
+            out.push(`   [${RATING_TITLES[g.rating ?? "low"]}] ${g.title} (${g.targets.length} places)`, ...few.map((x) => `      ${x}`), ...(g.targets.length > few.length ? [`      ...and ${g.targets.length - few.length} more, in the report`] : []), `      ${g.fix}`);
+            shown++;
+            told += g.targets.length - 1;
+        }
+        if (list.length > shown + told)
+            out.push(`   ...and ${list.length - shown - told} more in the report.`);
     }
     if (r.strengths.length) {
         out.push("", `Already quantum-safe (${r.strengths.length})`);
@@ -94,6 +138,12 @@ export function mapText(r) {
         out.push("", `Accepted as known leftovers (${r.accepted.length}), from ${".benthic-ignore"}; not counted in the score`);
         for (const f of r.accepted.slice(0, 10))
             out.push(`   ${f.target}  ${f.title}`);
+    }
+    const gaps = r.coverage.filter((c) => c.state !== "done");
+    if (gaps.length) {
+        out.push("", "What this security check didn't cover");
+        for (const c of gaps)
+            out.push(`   ${c.check}: ${STATE_WORD[c.state].toLowerCase()}${c.why ? ` (${c.why})` : ""}`);
     }
     const errors = r.areas.flatMap((a) => a.errors);
     if (errors.length) {
@@ -123,7 +173,7 @@ export function groupFindings(list) {
     const groups = new Map();
     for (const f of list) {
         const key = `${f.area}\u0000${f.ruleId}\u0000${f.title}\u0000${f.fix}`;
-        const g = groups.get(key) ?? { area: AREA_TITLES[f.area] ?? f.area, title: f.title, fix: f.fix, targets: [], rating: f.rating };
+        const g = groups.get(key) ?? { area: AREA_TITLES[f.area] ?? f.area, title: f.title, fix: f.fix, targets: [], rating: f.rating, ...(f.interrupts ? { interrupts: f.interrupts, undo: f.undo } : {}) };
         g.targets.push(f.target);
         if (f.rating && (!g.rating || ORDER[f.rating] < ORDER[g.rating]))
             g.rating = f.rating; // a group is as urgent as its most urgent place
@@ -137,7 +187,7 @@ const places = (targets) => {
     const more = targets.length > MAX_PLACES ? `<span class="more">and ${targets.length - MAX_PLACES} more, listed in map.json</span>` : "";
     return `<div class="places">${shown}${more}</div>`;
 };
-const item = (g, num) => `<article class="item"><div class="num">${num}</div><div class="body"><h3>${esc(g.title)}</h3><div class="meta">${pill(g.rating)}${esc(g.area)}${g.targets.length > 1 ? ` · ${g.targets.length} places` : ""}</div>${places(g.targets)}<p class="fix"><span class="label">How to fix</span>${esc(g.fix)}</p></div></article>`;
+const item = (g, num) => `<article class="item"><div class="num">${num}</div><div class="body"><h3>${esc(g.title)}</h3><div class="meta">${pill(g.rating)}${esc(g.area)}${g.targets.length > 1 ? ` · ${g.targets.length} places` : ""}</div>${places(g.targets)}<p class="fix"><span class="label">How to fix</span>${esc(g.fix)}</p>${g.interrupts ? `<p class="aside"><strong>May interrupt:</strong> ${esc(g.interrupts)} <strong>To undo:</strong> ${esc(g.undo ?? "")}</p>` : ""}</div></article>`;
 const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 const longDate = (iso) => new Date(iso).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
 export function mapHtml(r, activity) {
@@ -150,6 +200,16 @@ export function mapHtml(r, activity) {
     const verdict = graded
         ? `<div class="verdict"><div class="badge ${tone(g.grade)}">${esc(g.grade)}</div><div><div class="score">Quantum readiness <strong>${g.score}</strong><span class="of">/100</span></div><p>${esc(gradeSentence(g).replace(/^Quantum readiness: [^.]+\.\s*/, ""))}</p></div></div>`
         : `<div class="verdict"><div class="badge">–</div><div><div class="score">Quantum readiness not graded</div><p>Nothing was checked, so there is nothing to grade.</p></div></div>`;
+    const sec = r.security;
+    const securityVerdict = sec
+        ? `<div class="verdict"><div class="badge ${sec.grade ? tone(sec.grade) : ""}">${sec.grade ?? "–"}</div><div><div class="score">Security of this machine</div><p>${esc(sec.why)}</p></div></div>`
+        : "";
+    const coverage = r.coverage.length
+        ? `<section><h2>What the security check covered</h2><p class="note">A clean result only speaks for what was checked.</p><ul class="plain">${r.coverage.map((c) => `<li><strong>${esc(c.check)}</strong><span class="sub2">${STATE_WORD[c.state]}${c.why ? `: ${esc(c.why)}` : ""}</span>${c.against ? `<span class="sub2">Compared ${esc(c.against)}</span>` : ""}</li>`).join("")}</ul></section>`
+        : "";
+    const paths = r.paths.length
+        ? `<section class="paths"><h2>How an intruder could get in and on</h2><p class="note">Each step was joined to the next because both name the same key, port, account or folder. Steps marked maybe depend on something Benthic couldn't see, and don't count toward the grade.</p>${r.paths.slice(0, PATHS_SHOWN).map((x, i) => `<article class="item"><div class="num">${i + 1}</div><div class="body"><h3>${esc(x.title)}</h3><div class="meta">${x.proven ? "Every step proven" : "Possible, not proven"}</div><ol class="steps">${x.steps.map((s) => `<li>${s.proven ? "" : "<em>Maybe:</em> "}${esc(s.what)}<span class="sub2">${esc(s.how)}</span></li>`).join("")}</ol><p class="fix"><strong>To break it:</strong> ${esc(x.cut)}</p></div></article>`).join("")}${r.paths.length > PATHS_SHOWN ? `<p class="note">${r.paths.length - PATHS_SHOWN} more ${r.paths.length - PATHS_SHOWN === 1 ? "is" : "are"} listed in map.json.</p>` : ""}</section>`
+        : "";
     const p = r.people;
     const peopleVerdict = p
         ? `<div class="verdict small"><div class="badge ${p.score >= 90 ? "good" : p.score >= 60 ? "ok" : "bad"}">${p.score}</div><div><div class="score">People and process <strong>${p.inPlace}</strong><span class="of"> of ${p.answered} in place</span></div><p>From your own answers to the checklist, scored on their own.</p></div></div>`
@@ -246,6 +306,8 @@ h3{font-size:17px;margin:0;font-weight:600;line-height:1.4}
 .places{display:flex;flex-wrap:wrap;gap:4px 14px;margin:8px 0 0;font:13px/1.5 "IBM Plex Mono",ui-monospace,"Cascadia Mono",Consolas,Menlo,monospace;color:var(--muted);word-break:break-all}
 .places .more{font-family:inherit;color:var(--faint)}
 .item .fix{margin:12px 0 0;color:var(--fg)}
+.item .aside{margin:8px 0 0;font-size:14px;color:var(--muted)}
+ol.steps{margin:10px 0 0;padding-left:20px}ol.steps li{margin:6px 0}
 ul.plain{list-style:none;margin:0;padding:0}
 ul.plain>li{padding:14px 0;border-top:1px solid var(--line)}
 ul.plain ul{margin:6px 0 0;padding-left:18px;color:var(--muted);font-size:14px}
@@ -282,12 +344,14 @@ footer{margin-top:36pt;break-inside:avoid}
 <h1>Encryption map</h1>
 <p class="sub">Prepared ${esc(longDate(r.createdAt))} with Hard Keel Benthic ${esc(r.version)}</p>
 ${verdict}
+${securityVerdict}
 ${peopleVerdict}
 ${stats}
 ${ratingLine}
 ${checkedLine}
 <div class="actions"><button type="button" onclick="window.print()">Save as PDF</button><span class="hint">In the print window, choose Save as PDF.</span></div>
 </div>
+${paths}
 ${firstSection}
 ${findingsIntro}
 ${tiers}
@@ -295,6 +359,7 @@ ${strengths}
 ${cloud}
 ${people}
 ${accepted}
+${coverage}
 <section><h2>What was checked</h2><ul class="plain">${areas || "<li>Nothing this time.</li>"}</ul></section>
 <section class="about"><h2>About this report</h2><p>Benthic uses look-only checks: normal connections and local settings, with no logins, changes or attack traffic. Findings are ranked by what breaks first: weak encryption that is unsafe today, then traffic that could be recorded now and decrypted later, then long-lived signatures, then everything else that uses RSA or elliptic curves.</p><p>The grade uses Hard Keel method v${esc(g.method)}, the same as a code scan. This report was created on your computer and stays there unless you share it. It names your systems, so treat it as confidential.</p></section>
 <details><summary>Activity log (${activity.length} entries)</summary><pre>${esc(activity.join("\n"))}</pre></details>

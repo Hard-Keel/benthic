@@ -8,6 +8,7 @@ import { promises as dns } from "node:dns";
 import { isIP, Socket, connect as netConnect } from "node:net";
 import { connect as tlsConnect, type ConnectionOptions, type TLSSocket } from "node:tls";
 import { randomBytes, X509Certificate } from "node:crypto";
+import { certId } from "./key-ids.ts";
 import { ALGORITHMS } from "./rules.ts";
 import type { ActivityLog } from "./map-activity.ts";
 import { emptyResult, type AreaResult, type MapFinding } from "./map-types.ts";
@@ -504,6 +505,8 @@ export async function checkTls(t: WebTarget, log: ActivityLog, res: AreaResult, 
 
   if (main.cert) {
     const c = certFindings(main.cert, t.host, t.label, main.authorized, main.authError);
+    const id = certId(main.cert);
+    if (id) ((res.clues ??= {}).sites ??= []).push({ id, target: t.label });
     res.findings.push(...c.findings);
     // Only a certificate browsers accept today can stop being accepted; the rest are reported above.
     const v = main.authorized && main.chain?.length ? chainVerdict(main.chain) : null;

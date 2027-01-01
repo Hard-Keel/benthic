@@ -6,12 +6,14 @@
 // Look only. For each address in the approved ranges it checks whether about 30 common ports
 // answer, reads the title of any web page they serve and the certificate on secure admin pages,
 // and reads the router's list of automatic port forwards (UPnP) if it publishes one.
-// It never logs in, tries a password, sends commands to equipment or changes a setting.
+// Printers and file sharing are also asked what they tell any stranger about themselves (map-documents.ts).
+// It never logs in, tries a password, tells equipment to do anything or changes a setting.
 //
 // Ownership: only private address ranges. A range must be one this computer is connected to,
 // unless the person lists it separately as another segment of their own network.
 // At most 1,024 addresses per run, one connection at a time per device.
 
+import { BETA, BETA_LABEL } from "./beta.ts";
 import { createSocket } from "node:dgram";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
@@ -20,6 +22,7 @@ import { networkInterfaces } from "node:os";
 import { connect as tlsConnect } from "node:tls";
 import type { ActivityLog } from "./map-activity.ts";
 import { emptyResult, type AreaResult, type MapFinding } from "./map-types.ts";
+import { askNfs, askPrinter, askRsync, askSmb, boxClue, documentFindings, documentLinks, opensToAnyone, QNAP_PAGE, readQnap, realTalk, type DocumentLook, type Talk } from "./map-documents.ts";
 import type { Severity } from "./types.ts";
 
 export const MAX_NETWORK_ADDRESSES = 1024;
@@ -97,18 +100,21 @@ export function hostsOf(r: Range): number[] {
 
 // ---------- what we look at ----------
 
-export type PortRole = "remote" | "web" | "web-tls" | "printer" | "camera" | "iot" | "service" | "ai" | "plain";
+export type PortRole = "remote" | "web" | "web-tls" | "printer" | "camera" | "iot" | "service" | "ai" | "plain" | "files";
 
-/** About 30 ports. Chosen for what they reveal about equipment, not to sweep everything. */
+/** About 35 ports. Chosen for what they reveal about equipment, not to sweep everything. */
 export const PORTS: { port: number; name: string; role: PortRole }[] = [
   { port: 21, name: "FTP", role: "plain" },
   { port: 22, name: "SSH", role: "remote" },
   { port: 23, name: "Telnet", role: "plain" },
   { port: 80, name: "HTTP", role: "web" },
+  { port: 111, name: "NFS port mapper", role: "files" },
   { port: 443, name: "HTTPS", role: "web-tls" },
+  { port: 445, name: "Windows file sharing", role: "files" },
   { port: 515, name: "LPD printing", role: "printer" },
   { port: 554, name: "RTSP video stream", role: "camera" },
   { port: 631, name: "IPP printing", role: "printer" },
+  { port: 873, name: "rsync", role: "files" },
   { port: 1234, name: "AI server port", role: "ai" },
   { port: 1883, name: "MQTT", role: "iot" },
   { port: 2375, name: "Docker API", role: "service" },
@@ -169,6 +175,7 @@ export interface HttpPeek {
   server?: string;
   title?: string;
   says?: string; // the first words of the page
+  body?: string; // the page itself, for finding its links. Never kept or written down.
 }
 
 export interface CertPeek {
@@ -197,6 +204,10 @@ export interface NetIO {
    */
   upnp(allowed: (host: string) => boolean): Promise<{ host: string; mappings: UpnpMapping[]; outside?: boolean } | null>;
   sleep(ms: number): Promise<void>;
+  /** One message and its answer, for printers and file sharing. Left out where only ports are checked. */
+  talk?: Talk;
+  /** One more page of a device whose front page was read. */
+  page?(host: string, port: number, tls: boolean, path: string): Promise<{ status: number; body: string } | null>;
 }
 
 const UA = "HardKeelBenthic/1 (look-only; https://hardkeel.com/quantum-scan/)";
@@ -269,7 +280,20 @@ export const realNetIO: NetIO = {
     const r = await getText(`${tls ? "https" : "http"}://${host}:${port}/`);
     if (!r) return null;
     const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
-    return { status: r.status, location: one(r.headers.location), server: one(r.headers.server)?.slice(0, 80), title: pageTitle(r.body), says: r.body.slice(0, 120) };
+    return { status: r.status, location: one(r.headers.location), server: one(r.headers.server)?.slice(0, 80), title: pageTitle(r.body), says: r.body.slice(0, 120), body: r.body };
+  },
+  talk: realTalk,
+  async page(host, port, tls, path) {
+    // Only ever the device that was asked, whatever its page links to.
+    let u: URL;
+    try {
+      u = new URL(path, `${tls ? "https" : "http"}://${host}:${port}/`);
+    } catch {
+      return null;
+    }
+    if (u.hostname !== host) return null;
+    const r = await getText(u.toString());
+    return r ? { status: r.status, body: r.body } : null;
   },
   cert(host, port) {
     return new Promise((resolve) => {
@@ -445,7 +469,7 @@ export interface DeviceLook {
 }
 
 /** What one device's open ports and pages say, as findings. Pure, so it can be tested. */
-export function deviceFindings(d: DeviceLook): { findings: MapFinding[]; label: string } {
+export function deviceFindings(d: DeviceLook): { findings: MapFinding[]; label: string; cls: DeviceClass | null; text: string } {
   const text = d.pages.filter((p) => p.port !== 2375).map((p) => `${p.page?.title ?? ""} ${p.page?.server ?? ""} ${p.cert?.subject ?? ""}`).join(" ");
   const cls = classify(text, d.open);
   const title = d.pages.map((p) => p.page?.title).find(Boolean);
@@ -488,7 +512,7 @@ export function deviceFindings(d: DeviceLook): { findings: MapFinding[]; label: 
   }
   // One plain-HTTP admin finding per device is enough.
   const firstHttp = out.findIndex((f) => f.ruleId === NET_RULES.adminHttp.ruleId);
-  return { findings: out.filter((f, i) => f.ruleId !== NET_RULES.adminHttp.ruleId || i === firstHttp), label };
+  return { findings: out.filter((f, i) => f.ruleId !== NET_RULES.adminHttp.ruleId || i === firstHttp), label, cls, text };
 }
 
 export function upnpFindings(host: string, mappings: UpnpMapping[]): MapFinding[] {
@@ -556,6 +580,7 @@ export async function runNetwork(scope: NetworkScope, log: ActivityLog, o: Netwo
   });
   live.sort((a, b) => ipToInt(a)! - ipToInt(b)!);
 
+  const documents: DocumentLook[] = [];
   // 2. Each device, one connection at a time.
   await pool(live, 8, async (ip) => {
     const open: number[] = [];
@@ -578,8 +603,39 @@ export async function runNetwork(scope: NetworkScope, log: ActivityLog, o: Netwo
       log.record("network", `${ip}:2375`, "read the response headers to see whether it's Docker");
       pages.push({ port: 2375, tls: false, page: await io.http(ip, 2375, false) });
     }
-    const { findings, label } = deviceFindings({ ip, open, pages });
+    const { findings, label, cls, text } = deviceFindings({ ip, open, pages });
     res.findings.push(...findings);
+    const look: DocumentLook = { ip, kind: cls, label, text };
+    if (io.talk) {
+      const ask = async <T>(port: number, what: string, q: () => Promise<T>): Promise<T | undefined> => {
+        if (!open.includes(port)) return undefined;
+        log.record("network", `${ip}:${port}`, what);
+        const a = await q();
+        await io.sleep(gap);
+        return a;
+      };
+      look.smb = await ask(445, "asked which versions of file sharing it speaks, before any sign-in", () => askSmb(io.talk!, ip));
+      look.nfs = await ask(111, "asked for the list of NFS folders it offers", () => askNfs(io.talk!, ip));
+      look.rsync = await ask(873, "asked for the list of rsync folders it offers", () => askRsync(io.talk!, ip));
+      look.printer = await ask(631, "asked the printer for its model and firmware", () => askPrinter(io.talk!, ip));
+    }
+    const front = pages.find((p) => p.page?.body && (p.page.status === 200));
+    if (io.page && front && (cls === "printer" || cls === "storage")) {
+      const seen: string[] = [];
+      for (const l of documentLinks(front.page!.body!)) {
+        log.record("network", `${ip}:${front.port}`, `opened "${l.words}", linked from its front page, to see whether it asks for a sign-in`);
+        const p = await io.page(ip, front.port, front.tls, l.href);
+        if (p && opensToAnyone(p.status, p.body)) seen.push(l.words);
+        await io.sleep(gap);
+      }
+      look.pages = seen;
+      if (/qnap|\bQTS\b|QuTS/i.test(`${text} ${front.page!.body!.slice(0, 4000)}`)) {
+        log.record("network", `${ip}:${front.port}`, "read the model and firmware that QNAP boxes tell everyone");
+        look.qnap = readQnap((await io.page(ip, front.port, front.tls, QNAP_PAGE))?.body ?? "");
+      }
+    }
+    if (front) look.frontPort = front.port;
+    documents.push(look);
     res.checked.push(`${ip}${label ? ` (${label})` : ""}: ${open.length ? open.map((p) => PORTS.find((x) => x.port === p)!.name).filter((v, i, a) => a.indexOf(v) === i).join(", ") : "no common ports open"}`);
   });
 
@@ -589,9 +645,25 @@ export async function runNetwork(scope: NetworkScope, log: ActivityLog, o: Netwo
   if (u && !u.outside && allowed.has(u.host)) {
     log.record("network", u.host, `read the router's port-forward list (${u.mappings.length})`);
     res.findings.push(...upnpFindings(u.host, u.mappings));
+    for (const d of documents) {
+      const mine = u.mappings.filter((m) => m.enabled && m.internalClient === d.ip);
+      d.fromInternet = mine.map((m) => m.externalPort);
+      d.forwards = mine.map((m) => ({ outside: m.externalPort, inside: m.internalPort }));
+    }
   } else if (u) {
     res.skipped.push({ target: u.host, reason: "a router answered for UPnP, but it's outside the approved ranges" });
   }
+  for (const d of documents) {
+    const r = documentFindings(d);
+    res.findings.push(...r.findings);
+    res.skipped.push(...r.skipped);
+    if (r.says.length) res.checked = res.checked.map((c) => (c.split(/[ :]/)[0] === d.ip ? `${c}; ${r.says.join("; ")}` : c));
+  }
+  const boxes = documents.map(boxClue).filter((b) => b.open.length);
+  if (boxes.length) res.clues = { boxes };
+  if (documents.length) res.coverage = [
+    { check: BETA.size ? `Printers and storage boxes as a way to documents (${BETA_LABEL})` : "Printers and storage boxes as a way to documents", state: "part", why: "never checked from outside: whether shared folders let in guests, what a printer's drive still holds, and passwords saved inside" },
+  ];
   res.checked.sort((a, b) => ipToInt(a.split(/[ :]/)[0])! - ipToInt(b.split(/[ :]/)[0])!);
   return res;
 }

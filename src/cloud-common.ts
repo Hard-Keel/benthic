@@ -62,6 +62,15 @@ export const READ_ONLY_COMMANDS: Record<CloudTool, string[]> = {
     "transfer list-servers",
     "transfer describe-server",
     "transfer describe-security-policy",
+    "iam get-account-summary",
+    "iam list-users",
+    "iam get-login-profile",
+    "iam list-mfa-devices",
+    "iam get-access-key-last-used",
+    "iam list-access-keys",
+    "iam list-attached-user-policies",
+    "iam list-groups-for-user",
+    "iam list-attached-group-policies",
     "iam list-server-certificates",
     "iam get-server-certificate",
     "s3api list-buckets",
@@ -215,6 +224,8 @@ export interface CloudOptions {
   now?: Date;
   /** The OCI config file's text, for the tenancy line only. Default: read OCI_CLI_CONFIG_FILE or ~/.oci/config. */
   ociConfig?: () => string | null;
+  /** AWS keys found in the code, to ask the account whether they are its own. */
+  leakedKeys?: { id: string; target: string }[];
 }
 
 export function emptyCloud(): CloudResult {
@@ -272,6 +283,7 @@ export interface ProviderOptions {
   concurrency: number;
   now: Date;
   ociConfig?: () => string | null;
+  leakedKeys?: { id: string; target: string }[];
 }
 
 /** Turns a failed call into a line of the report: what couldn't be checked and what to do about it. */

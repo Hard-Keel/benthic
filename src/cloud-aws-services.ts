@@ -337,6 +337,67 @@ export async function awsRegional(ctx: AwsCtx, where: string, region: string): P
 }
 
 /** Account-wide: uploaded IAM server certificates and S3 bucket TLS rules. */
+/** An account with a console password counts as unused after this many days. */
+const UNUSED_DAYS = 181;
+const USER = /^[\w+=,.@-]{1,64}$/;
+
+/** Who can sign in to the account with a password, and whether a second step is asked. Names and dates only. */
+export async function awsSignIn(ctx: AwsCtx, tag: string, most = 300): Promise<string[]> {
+  const { svc, push, now } = ctx;
+  const at = { algorithm: "Risky sign-in setting", primitive: "setting" as const, risk: "exposed" as const, internetFacing: true, audit: true as const };
+  const sum = (await svc("IAM sign-in", `${tag} IAM`, ["iam", "get-account-summary"], "read whether the root account has a second step"))?.SummaryMap;
+  if (sum) {
+    if (Number(sum.AccountMFAEnabled) === 0) push({ ...at, ruleId: "cloud-root-no-mfa", target: `${tag} root account`, severity: "critical", title: "The AWS root account signs in with only a password", fix: "Sign in as root and add a passkey, a security key or an authenticator app under Security credentials. Root can do everything, close the account included, and no policy can limit it." });
+    if (Number(sum.AccountAccessKeysPresent) > 0) push({ ...at, algorithm: "Administrator account to check", ruleId: "cloud-root-key", target: `${tag} root account`, severity: "high", title: "The AWS root account has access keys", fix: "Delete them under Security credentials, and give programs a role of their own. Whoever finds a root key has the whole account, with no second step." });
+  }
+  const users = list<any>((await svc("IAM sign-in", `${tag} IAM`, ["iam", "list-users"], "list the people and programs with an account"))?.Users).filter((u) => USER.test(String(u?.UserName ?? "")));
+  const checked = users.slice(0, most);
+  const bare: string[] = [];
+  const old: string[] = [];
+  let people = 0;
+  await pool(checked, 4, async (u) => {
+    const name = String(u.UserName);
+    const p = await svc("IAM sign-in", `${tag} IAM user ${name}`, ["iam", "get-login-profile", "--user-name", name], "read whether this account has a console password (never the password)", true, /NoSuchEntity|cannot be found/i);
+    if (!p?.LoginProfile) return;
+    people++;
+    const m = await svc("IAM sign-in", `${tag} IAM user ${name}`, ["iam", "list-mfa-devices", "--user-name", name], "read whether this account has a second step", true);
+    if (m && !list(m.MFADevices).length) bare.push(name);
+    const last = Date.parse(String(u.PasswordLastUsed ?? u.CreateDate ?? ""));
+    if (now.getTime() - last >= UNUSED_DAYS * 86_400_000) old.push(name);
+  });
+  for (const name of bare.sort()) push({ ...at, ruleId: "cloud-user-no-mfa", target: `${tag} IAM user ${name}`, severity: "high", title: "People sign in to AWS with only a password", fix: "Add a second step for each of them under IAM > Users > Security credentials, and a policy that denies everything until one is set. Better still, move people to IAM Identity Center and delete these accounts." });
+  for (const name of old.sort()) push({ ...at, algorithm: "Administrator account to check", ruleId: "cloud-user-unused", target: `${tag} IAM user ${name}`, severity: "medium", title: "AWS accounts with a password that nobody has used in six months", fix: "Ask who it belongs to, then turn its console access off under IAM > Users > Security credentials, and delete it a month later." });
+  return users.length ? [`${people} of ${checked.length} accounts with a console password${users.length > most ? ` (the first ${most} of ${users.length})` : ""}`] : [];
+}
+
+/**
+ * Asks the account whether AWS keys found in the code are its own, and what their owner may do. The key's id goes only
+ * to the AWS account that is being checked. Its secret half is never used, so nothing signs in with it.
+ */
+export async function awsLeakedKeys(ctx: AwsCtx, tag: string, keys: { id: string; target: string }[]): Promise<{ target: string; owner: string; admin: boolean }[]> {
+  const { svc, push } = ctx;
+  const out: { target: string; owner: string; admin: boolean }[] = [];
+  const all = (d: any) => list<any>(d?.AttachedPolicies).some((p) => /:iam::aws:policy\/AdministratorAccess$/.test(String(p?.PolicyArn ?? "")));
+  for (const k of keys.slice(0, 20)) {
+    if (!/^AKIA[0-9A-Z]{16}$/.test(k.id)) continue;
+    const used = await svc("IAM keys", `${tag} key in ${k.target}`, ["iam", "get-access-key-last-used", "--access-key-id", k.id], "ask whose key this is", true, /NoSuchEntity|AccessDenied|cannot be found|not authorized/i);
+    const name = String(used?.UserName ?? "");
+    if (!USER.test(name)) continue; // another account's key, or a deleted one
+    const owner = `${tag} IAM user ${name}`;
+    const mine = list<any>((await svc("IAM keys", owner, ["iam", "list-access-keys", "--user-name", name], "read whether the key is switched on", true))?.AccessKeyMetadata).find((x) => x?.AccessKeyId === k.id);
+    if (mine?.Status !== "Active") continue;
+    let admin = all(await svc("IAM keys", owner, ["iam", "list-attached-user-policies", "--user-name", name], "read whether this account is an administrator", true));
+    if (!admin) for (const g of list<any>((await svc("IAM keys", owner, ["iam", "list-groups-for-user", "--user-name", name], "read which groups this account is in", true))?.Groups).slice(0, 10)) {
+      const group = String(g?.GroupName ?? "");
+      if (USER.test(group) && all(await svc("IAM keys", `${tag} IAM group ${group}`, ["iam", "list-attached-group-policies", "--group-name", group], "read whether this group is for administrators", true))) admin = true;
+      if (admin) break;
+    }
+    out.push({ target: k.target, owner, admin });
+    push({ algorithm: "Leaked key that works", primitive: "setting", risk: "exposed", internetFacing: true, audit: true, ruleId: "cloud-leaked-key", severity: "critical", target: `${owner}, by the key in ${k.target}`, title: `A working AWS key is in your code${admin ? ", and it may do everything in the account" : ""}`, fix: "Switch it off now under IAM > Users > Security credentials, see what stops working, then delete it. Give the program a role instead. Search CloudTrail for what the key did since it went into the code." });
+  }
+  return out;
+}
+
 export async function awsGlobal(ctx: AwsCtx, tag: string, buckets = 100): Promise<string[]> {
   const { svc, push, now } = ctx;
   const counted: string[] = [];
@@ -366,6 +427,7 @@ export async function awsGlobal(ctx: AwsCtx, tag: string, buckets = 100): Promis
     const shown = open.slice(0, 3).join(", ");
     push(plainTraffic(`${tag} S3`, `${open.length === checked.length ? (open.length === 1 ? "The bucket accepts" : `All ${open.length} buckets accept`) : `${open.length} of ${checked.length} buckets accept`} requests without TLS: ${shown}${open.length > 3 ? ` and ${open.length - 3} more` : ""}`, "Add a bucket policy statement that denies requests where aws:SecureTransport is false. AWS's own clients already use TLS, so this only stops plain-HTTP requests.", false, "low"));
   }
+  counted.push(...(await awsSignIn(ctx, tag)));
   if (names.length) counted.push(`${Math.min(names.length, buckets)} bucket${names.length === 1 ? "" : "s"}${names.length > buckets ? ` of ${names.length}` : ""}`);
   return counted;
 }

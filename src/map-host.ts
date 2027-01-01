@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: PolyForm-Shield-1.0.0
 // Copyright 2026 Hard Keel (https://hardkeel.com)
-// This machine: reads local encryption settings, from the package list only whether anacron is there, and what the
-// web server on it serves (map-iis.ts). No network connections, no changes, and private keys are never opened (only
-// .pub files and certificates).
+// This machine: reads local encryption settings, which installed software is missing a security fix (map-patches.ts),
+// and what the web server on it serves (map-iis.ts). No network connections, no changes, and private keys are never
+// opened (only .pub files and certificates).
 
 import { spawnSync } from "node:child_process";
 import { X509Certificate } from "node:crypto";
-import { closeSync, lstatSync, openSync, readdirSync, readFileSync, readSync } from "node:fs";
+import { closeSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, readSync } from "node:fs";
 import { homedir } from "node:os";
 import { posix } from "node:path";
 import { ANACRON_FINDING, ANACRON_FIX, anacronInstalled, anacronTitle } from "./anacron.ts";
@@ -14,6 +14,11 @@ import { ALGORITHMS } from "./rules.ts";
 import type { ActivityLog } from "./map-activity.ts";
 import { emptyResult, type AreaResult, type MapFinding } from "./map-types.ts";
 import { checkWebServer } from "./map-iis.ts";
+import { checkPatches } from "./map-patches.ts";
+import { checkIntruder } from "./map-intruder.ts";
+import { matchServices } from "./map-paths.ts";
+import { checkWaysIn } from "./map-ways-in.ts";
+import type { loadPatchData } from "./patch-data.ts";
 import { certKey, certSignature, SSH_KEY_FIX, sshFindings } from "./map-web.ts";
 import { sshQuantumSafeKey } from "./suites.ts";
 
@@ -22,11 +27,13 @@ export interface HostIO {
   home: string;
   read(path: string): string | null; // null when missing or unreadable
   list(dir: string): string[] | null;
-  run(cmd: string, args: string[]): string | null; // stdout+stderr, null on failure
+  run(cmd: string, args: string[], timeoutMs?: number): string | null; // stdout+stderr, null on failure
   /** What a path is, without following links. Left out where there is no disk to look at. */
-  stat?(path: string): { dir: boolean; file: boolean; size: number; born: number } | null;
-  /** The first bytes of a file. */
-  head?(path: string, bytes: number): Buffer | null;
+  stat?(path: string): { dir: boolean; file: boolean; size: number; born: number; changed?: number; mode?: number; uid?: number } | null;
+  /** Where a link points. */
+  link?(path: string): string | null;
+  /** The first bytes of a file, or some from further on. */
+  head?(path: string, bytes: number, from?: number): Buffer | null;
 }
 
 export const realIO: HostIO = {
@@ -50,26 +57,33 @@ export const realIO: HostIO = {
     try {
       const s = lstatSync(p);
       // Some file systems keep no creation time; the last change stands in for it.
-      return { dir: s.isDirectory(), file: s.isFile(), size: s.size, born: s.birthtimeMs > 0 ? s.birthtimeMs : s.mtimeMs };
+      return { dir: s.isDirectory(), file: s.isFile(), size: s.size, born: s.birthtimeMs > 0 ? s.birthtimeMs : s.mtimeMs, changed: s.mtimeMs, mode: s.mode & 0o7777, uid: s.uid };
     } catch {
       return null;
     }
   },
-  head(p, bytes) {
+  link(p) {
+    try {
+      return readlinkSync(p);
+    } catch {
+      return null;
+    }
+  },
+  head(p, bytes, from = 0) {
     let fd: number | undefined;
     try {
       fd = openSync(p, "r");
       const b = Buffer.alloc(bytes);
-      return b.subarray(0, readSync(fd, b, 0, bytes, 0));
+      return b.subarray(0, readSync(fd, b, 0, bytes, from));
     } catch {
       return null;
     } finally {
       if (fd !== undefined) closeSync(fd);
     }
   },
-  run(cmd, args) {
+  run(cmd, args, timeoutMs = 15000) {
     // ssh -V answers on stderr and exits cleanly; some tools exit non-zero while still answering.
-    const r = spawnSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 15000, windowsHide: true });
+    const r = spawnSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: timeoutMs, windowsHide: true, maxBuffer: 67_108_864 });
     const out = r.status === 0 && r.stdout ? r.stdout : `${r.stdout ?? ""}${r.stderr ?? ""}`;
     return out || null;
   },
@@ -376,9 +390,10 @@ function checkWindows(io: HostIO, log: ActivityLog, res: AreaResult): void {
   if (json !== null) res.checked.push("Cert:\\LocalMachine\\My");
 }
 
-export function runHost(log: ActivityLog, io: HostIO = realIO): AreaResult {
+/** "patches" is the answer from loadPatchData, asked for before this runs, since nothing here opens a connection. */
+export function runHost(log: ActivityLog, io: HostIO = realIO, patches?: Awaited<ReturnType<typeof loadPatchData>>): AreaResult {
   const res = emptyResult("host");
-  for (const step of [checkSshd, checkKeyFiles, checkOpenssl, checkAnacron, checkLinuxCerts, checkWindows, checkWebServer]) {
+  for (const step of [checkSshd, checkKeyFiles, checkOpenssl, checkAnacron, checkLinuxCerts, checkWindows, checkWebServer, function missingPatches(i: HostIO, l: ActivityLog, r: AreaResult) { checkPatches(i, l, r, patches); }, function waysIn(i: HostIO, l: ActivityLog, r: AreaResult) { checkWaysIn(i, l, r); }, function signsOfABreakIn(i: HostIO, l: ActivityLog, r: AreaResult) { checkIntruder(i, l, r); }, function programsAndPackages(i: HostIO, l: ActivityLog, r: AreaResult) { matchServices(i, l, r); }]) {
     try {
       step(io, log, res);
     } catch (e) {

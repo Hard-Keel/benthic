@@ -9,7 +9,7 @@ export const TIER_TITLES = {
     4: "Everything else",
 };
 export const TIER_NOTES = {
-    1: "Weak today, without any quantum computer. Fix these first.",
+    1: "Open or weak today, without any quantum computer. Fix these first.",
     2: "Internet-facing key exchange with no quantum-safe option. Traffic recorded today can be decrypted once quantum computers arrive.",
     3: `Signatures that must stay trusted for years. ${DATES_SENTENCE}`,
     4: `Uses RSA or elliptic-curve encryption. ${DATES_SENTENCE}`,

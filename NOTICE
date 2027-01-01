@@ -9,6 +9,11 @@ use however you want. The license covers the scanner's code only.
 Versions 0.7.0 and earlier were released under the Apache License, Version 2.0,
 and remain under it.
 
+The patch lists Benthic downloads are made from other people's security data and stay under their terms, which each
+list names: Debian, Red Hat, Rocky Linux, SUSE and openSUSE (CC BY 4.0), Ubuntu and Alpine (CC BY-SA 4.0), AlmaLinux
+(MIT), all through OSV (https://osv.dev), and CISA's known exploited vulnerabilities catalog (CC0). Fixed versions for
+Windows come from the CVE List (https://www.cve.org), copyright MITRE Corporation, under the CVE terms of use.
+
 This repository also includes copies of the CycloneDX 1.6 JSON schemas, as published, in scripts/cyclonedx-1.6
 (bom-1.6.schema.json, jsf-0.82.schema.json, spdx.schema.json), used only to check the CBOM files
 that tests write. They are not part of the npm package.

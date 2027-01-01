@@ -1,5 +1,59 @@
 # Changelog
 
+## 1.6.0
+
+`benthic map` is now a full security audit of this machine, beside its encryption checks. It says what is missing, how an intruder could get in, what to fix first and what it couldn't check, and gives the machine a security grade of its own.
+
+### Missing security updates
+
+- **Every installed package, against the distribution's own record.** Debian, Ubuntu, Red Hat Enterprise Linux, AlmaLinux, Rocky Linux, SUSE, openSUSE and Alpine. Fixes that were carried back count as fixes, so an updated machine isn't called open because of its version numbers.
+- **Windows.** The build against Microsoft's fixed builds, the updates Windows Update knows are missing, how long ago it last looked, and about 20 programs attackers go for.
+- **What attackers use now comes first,** from the US cybersecurity agency's list (CISA). Every finding has the command that fixes it.
+- **Updates that aren't working yet:** a fixed kernel that waits for a restart, and programs still running the old copy of an updated library.
+- **Systems that no longer get fixes,** and ones that stop within 90 days. Windows Server 2016 is one: its free fixes end on January 12, 2027.
+- **A security grade for this machine,** apart from quantum readiness, with a list of what couldn't be checked. An A needs every check to have run in full.
+- **One download.** `map` fetches a signed list for your release and compares on your machine. What is installed is never sent. `--offline` opens no connection, and `--patch-data <folder>` reads lists you carried over.
+- **For scope files saved before 1.6.0:** the area "this machine" used to open no connection at all. Add `--offline` to keep it that way.
+- **Checked against the leading free patch scanner** on 26 real systems from Debian, Ubuntu, Red Hat, AlmaLinux, Rocky Linux and Alpine. Both name the same packages that run code. Rocky Linux's list is now filled in from Red Hat's notices, because its own leave some fixes out.
+
+### Ways in
+
+- **Sign-in.** SSH and Remote Desktop that take only a password, root with a password, no lockout, and whether a second step is asked. On Linux as root, Benthic asks the SSH server itself (`sshd -T`), so every default and include counts.
+- **Administrators.** Accounts nobody has used in six months, second root accounts, blank passwords, rules that let everyone become root, and groups such as `docker` that amount to the same.
+- **What can be reached.** Databases, remote control and file sharing that other machines can connect to, judged together with the firewall's rules. Docker publishes containers past the firewall's incoming rules, and Benthic says so where it happens.
+- **Backups.** Folders and shares a break-in here could wipe: writable by everyone or by the web server's account, or a backup share this machine may change.
+- **AWS.** The root account without a second step or with access keys, and IAM users with a console password and no second step, or one that nobody uses. This needs four more read permissions, listed in the README.
+- **Nothing is tried.** Benthic reads settings and permissions. It doesn't guess a password, sign in or write a file.
+
+### Printers, storage boxes and file servers (beta feature)
+
+What these checks find is shown in full and marked "beta feature". It doesn't lower a grade or fail a build yet.
+
+- **File sharing.** SMB 1 still accepted, storage boxes that take unsigned connections, NFS folders any computer may open, and rsync servers that list their folders for anyone.
+- **Pages that open without a sign-in.** Address books, scan-to-folder settings and stored jobs, found through the device's own front page.
+- **Old firmware.** From what printers and QNAP boxes tell everyone. Where a device doesn't say, the report names what to look for by hand, such as Synology's fix for CVE-2024-10441.
+- **Storage boxes under attack that will never be fixed,** like D-Link's DNS line, and printers or storage the router lets the internet reach.
+- **What wasn't checked is said.** Whether a share lets in guests can only be learned by signing in as one, and Benthic doesn't sign in to shared folders.
+
+### Attack paths
+
+`benthic map` now joins findings into attack paths: the route an intruder would take, and the one change that breaks it.
+
+- **Leaked keys that work.** A private key in your code that signs in to this machine, or belongs to a website's certificate, and an AWS key that your own account says is switched on. Each is a finding of its own too.
+- **From an open port to the backups.** A flaw under attack in a program other machines reach, the account it runs as, and what that account may change.
+- **Backups on a storage box anyone may open** (beta feature), matched by address and folder.
+- **Proven or maybe.** Findings are joined only when both name the same key, port, account or folder. Anything that might stop a step is said, and a maybe never changes the grade.
+- The AWS check reads five more IAM settings, all read-only. They are in the policy in the README.
+
+### Signs of a break-in
+
+- **Signs of a break-in on Linux and Windows.** Programs with no file behind them or dressed up as the kernel, start-up entries that fetch or hide what they run, hidden libraries, swapped sign-in programs, WMI entries and wide Defender exclusions. Only what honest software never does is called certain and holds the grade at F. The rest is listed for a person to look at.
+
+### After a fix
+
+- **`benthic recheck`.** After you fix something, it looks again only where the last map run found something, and says what is fixed, what is installed but not running yet, what is still open and what couldn't be looked at. Gone only counts as fixed when the check behind it ran as well as before.
+- **What a fix may interrupt, and how to undo it,** beside every security finding in the report.
+
 ## 1.5.0
 
 The attacks of December 2026, and the newest changes in quantum-safe encryption. Every check reads files or settings: none of them tries an attack. Many projects will see their grade drop, because the grades are stricter too.

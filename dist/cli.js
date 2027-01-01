@@ -5,6 +5,7 @@
 // Finds encryption quantum computers will break, weak encryption, exposed infrastructure settings
 // and leaked keys in a folder,
 // and writes an encryption inventory (CycloneDX CBOM) and a migration report.
+import { countsInGrade } from "./beta.js";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { skippedLine, walkFolder } from "./walk.js";
@@ -19,7 +20,8 @@ import { badgeSvg } from "./badge.js";
 import { gradeSentence, readinessScore } from "./score.js";
 import { applyIgnore, ignoreFileIn, parseIgnore } from "./ignore.js";
 import { ActivityLog } from "./map-activity.js";
-import { OLD_SCOPE_FILE, parseScope, runMap, SCOPE_FILE } from "./map-run.js";
+import { recheckText } from "./recheck.js";
+import { OLD_SCOPE_FILE, parseScope, runMap, runRecheck, SCOPE_FILE } from "./map-run.js";
 import { checkProof, parseTarget, proofRecord, publicLookup } from "./map-web.js";
 import { inventoryCautions, inventoryCounts } from "./inventory.js";
 import { pqcReliance, relianceLine } from "./agility.js";
@@ -41,7 +43,7 @@ import { buildMapReport, mapHtml, mapText } from "./map-report.js";
 import { buildMapSarif } from "./map-sarif.js";
 import { startUpdateNotice } from "./update-notice.js";
 import { folderKey, INDUSTRIES, loadSettings, saveSettings, settingsPath, sharingState, showNoticeIfNeeded, SIZES } from "./share-config.js";
-export const VERSION = "1.5.0";
+export const VERSION = "1.6.0";
 const APP_URL = "https://hardkeel.com/benthic/";
 const HELP = `Hard Keel Benthic ${VERSION}
 
@@ -55,6 +57,9 @@ Usage:
   benthic map [options]        Security map: code, websites, your network and
                                     equipment, this machine and cloud accounts, asking
                                     before each area
+  benthic recheck [options]    After fixing: look again only where the last map run found
+                                    something, and say what is fixed (--out, --patch-data,
+                                    --format json, --fail-on open)
   benthic cloud --provider <aws|azure|gcp|oci>
                                     Live cloud accounts: key service keys, certificates
                                     and TLS policies, read-only, with your own sign-in
@@ -121,6 +126,8 @@ Map options:
   --scope <file>               Use saved answers (benthic.scope.json) instead of asking
   --out <folder>               Where to write the map (default: benthic-map)
   --fail-on broken             Exit with 1 when anything is broken now
+  --patch-data <folder>        Use patch lists carried over by hand, for a machine with
+                               no internet. --offline uses the ones kept from the last run
 
 Cloud options:
   --provider <list>            aws, azure, gcp, oci, or several separated by commas
@@ -149,7 +156,7 @@ which checks fired and which encryption types were found. Never code, keys, serv
 names, IP addresses or company name. Details: https://hardkeel.com/privacy/
 `;
 const FLAGS = new Set(["quiet", "help", "version", "offline", "all", "json", "no-cache", "no-repo-config"]);
-const VALUE_OPTIONS = new Set(["format", "output", "cbom", "report", "badge", "name", "fail-on", "policy", "profile", "baseline", "ignore-file", "scope", "out", "provider", "region", "subscription", "project", "location", "tenancy", "compartment", "html", "platform"]);
+const VALUE_OPTIONS = new Set(["format", "output", "cbom", "report", "badge", "name", "fail-on", "policy", "profile", "baseline", "ignore-file", "scope", "out", "provider", "region", "subscription", "project", "location", "tenancy", "compartment", "html", "platform", "patch-data"]);
 /**
  * Options and the folder. An option this tool doesn't know, or one that needs a value and has none, is an
  * error: guessing would swallow the folder name (--colour src) or quietly turn a check off.
@@ -654,7 +661,7 @@ export async function cloudCommand(argv, runner) {
     else
         console.log(body);
     const nothing = !cloud.result.checked.length;
-    const code = nothing ? 2 : str("fail-on") === "broken" && report.counts[1] > 0 ? 1 : 0;
+    const code = nothing ? 2 : str("fail-on") === "broken" && report.findings.some((f) => f.tier === 1 && countsInGrade(f)) ? 1 : 0;
     // Counts for the anonymized summary: rule ids and algorithm names only. Accounts, regions and resource names never leave this function.
     const rules = {};
     const algorithms = {};
@@ -837,11 +844,33 @@ export async function run(argv, deps = {}) {
             settings: s,
             sharingOn: sharing === "on",
             interactive: deps.interactive ?? Boolean(process.stdin.isTTY),
+            patches: { dir: str("patch-data"), offline: sharing === "offline" },
         });
         await finishRun(out.facts, out.stateKey, out.state, s, sharing, send);
-        if (str("fail-on") === "broken" && out.report && out.report.counts[1] > 0)
+        if (str("fail-on") === "broken" && out.report && out.report.findings.some((f) => f.tier === 1 && countsInGrade(f)))
             return 1;
         return out.code;
+    }
+    if (cmd === "recheck") {
+        const { opts, error } = parseArgs(rest);
+        const str = (k) => (typeof opts[k] === "string" ? opts[k] : undefined);
+        const fail = str("fail-on");
+        if (error || (fail && fail !== "open")) {
+            console.error(error ?? `Unknown --fail-on "${fail}". Use open.`);
+            return 2;
+        }
+        if (opts.help) {
+            process.stdout.write(HELP);
+            return 0;
+        }
+        const outDir = str("out") ?? "benthic-map";
+        const r = await runRecheck({ outDir, cwd: process.cwd(), version: VERSION, settings: s, patches: { dir: str("patch-data"), offline: sharing === "offline" } });
+        if (!r) {
+            console.error(`There is no earlier run in ${outDir} to compare with. Run benthic map first, from the same folder.`);
+            return 2;
+        }
+        process.stdout.write(str("format") === "json" ? readFileSync(join(outDir, "recheck.json"), "utf8") : recheckText(r.recheck, r) + `\n\nThe full list is in ${join(outDir, "recheck.json")}. Benthic changed nothing.\n`);
+        return fail === "open" && r.recheck.results.some((x) => x.outcome === "open" || x.outcome === "waiting") ? 1 : 0;
     }
     if (cmd === "image") {
         const { opts, dir, error } = parseArgs(rest);
