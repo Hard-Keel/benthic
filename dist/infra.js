@@ -3,7 +3,16 @@
 // Infrastructure config checks: Terraform/OpenTofu, CloudFormation, Kubernetes, Dockerfiles,
 // and nginx/Apache/HAProxy configs. Finds weak TLS, non-quantum-safe key settings, encryption
 // turned off, storage or ports open to the internet, and secrets written into config.
+import { isAgentFile } from "./agent-files.js";
 import { ALGORITHMS, langFor } from "./rules.js";
+import { ADMINER_HEAD, adminerCopy, gmacSigning, heldVersions } from "./holes.js";
+import { glpiCopy, glpiSet, GLPI_HEAD } from "./glpi.js";
+import { mailcowSet } from "./mailcow.js";
+import { KEYCLOAK_FINDING, KEYCLOAK_FIX, keycloakTitle, keycloakVersions, lacksFix } from "./keycloak.js";
+import { ROCKET_FINDING, ROCKET_FIX, rocketLacksFix, rocketTitle, rocketVersion } from "./wprocket.js";
+import { movableTypeCopy, movableTypeSet, movableTypeWizard } from "./movabletype.js";
+import { anacronPinned } from "./anacron.js";
+import { wpCoreCopy, wpPlanted, wpPluginCopy, wpUploadsRun } from "./wpplugins.js";
 import { stripTrailingComment } from "./comments.js";
 import { mask, redactSecrets } from "./secrets.js";
 /**
@@ -12,7 +21,7 @@ import { mask, redactSecrets } from "./secrets.js";
  */
 export function wantsFullFile(path, patch) {
     const p = path.toLowerCase();
-    if (/(\.tf|\.tfvars|\.hcl|\.template)$/.test(p))
+    if (/(\.tf|\.tfvars|\.hcl|\.template)$/.test(p) || isAgentFile(path))
         return true;
     if (/(^|\/)(dockerfile|containerfile)[^/]*$|\.dockerfile$/.test(p))
         return true;
@@ -41,8 +50,8 @@ export function infraType(path, lines) {
     return null;
 }
 // ---------- shared helpers ----------
-const SENSITIVE_PORTS = [21, 22, 23, 445, 1433, 1521, 2375, 2376, 2379, 3306, 3389, 5432, 5601, 5900, 5984, 6379, 7001, 8020, 9042, 9092, 9200, 9300, 11211, 27017];
-const PORT_NAMES = { 22: "SSH", 3389: "remote desktop", 3306: "MySQL", 5432: "PostgreSQL", 1433: "SQL Server", 1521: "Oracle", 6379: "Redis", 27017: "MongoDB", 9200: "Elasticsearch", 2375: "Docker", 2376: "Docker", 2379: "etcd", 23: "Telnet", 21: "FTP", 445: "SMB", 5900: "VNC", 11211: "Memcached", 5601: "Kibana" };
+const SENSITIVE_PORTS = [21, 22, 23, 445, 1433, 1521, 2375, 2376, 2379, 3306, 3389, 5432, 5601, 5900, 5984, 6379, 7001, 8020, 8188, 9042, 9092, 9200, 9300, 11211, 11434, 27017];
+const PORT_NAMES = { 22: "SSH", 3389: "remote desktop", 3306: "MySQL", 5432: "PostgreSQL", 1433: "SQL Server", 1521: "Oracle", 6379: "Redis", 27017: "MongoDB", 9200: "Elasticsearch", 2375: "Docker", 2376: "Docker", 2379: "etcd", 23: "Telnet", 21: "FTP", 445: "SMB", 5900: "VNC", 11211: "Memcached", 5601: "Kibana", 8188: "ComfyUI", 11434: "Ollama" };
 // A placeholder anywhere in the value.
 const PLACEHOLDER_PART = /(example|sample|dummy|changeme|change_me|placeholder|your[_-]|xxxx|\*\*\*\*|<[^>]+>|\$\{|\{\{|redacted|^var\.|^local\.|^module\.|^data\.)/i;
 // A value made only of words like these is a stand-in, but a real password may contain them: Winter2024Secret!.
@@ -343,6 +352,8 @@ export function scanInfra(path, lines) {
                 const b = t.match(/(?:genrsa\b[^\n]*?\s|rsa:)(\d{3,5})\b/);
                 add(cryptoHit(line, os[2]?.toLowerCase() === "ec" ? "ECDSA" : "RSA", b ? Number(b[1]) : undefined));
             }
+            if (/\bopenssl\s+(?:dsaparam|gendsa|genpkey\b[^\n]*\s-algorithm\s+DSA|req\b[^\n]*\s-newkey\s+dsa)\b/i.test(t))
+                add(cryptoHit(line, "DSA"));
         }
         // Settings that switch certificate checks off for everything a runtime does.
         if ((type === "docker" || type === "shell" || type === "yaml" || type === "config") && /\b(?:NODE_TLS_REJECT_UNAUTHORIZED\s*[=:]\s*["']?0|PYTHONHTTPSVERIFY\s*[=:]\s*["']?0|GIT_SSL_NO_VERIFY\s*[=:]\s*["']?(?:1|true))\b/.test(t)) {
@@ -461,6 +472,42 @@ export function scanInfra(path, lines) {
             if ((m = t.match(/["']?(MasterUserPassword|DBPassword|AdminPassword)["']?\s*:\s*["']?([^"'\s!{,]{8,})/)) && !PLACEHOLDER.test(m[2]))
                 add(secretHit(line, m[2]));
         }
+    }
+    // --- Keycloak, the sign-in server, set to a release without the December 2026 fix ---
+    if (type && type !== "webserver") {
+        const code = lines.map((l) => (/^\s*(#|\/\/)/.test(l.text) ? "" : stripTrailingComment(l.text, path)));
+        for (const [i, version] of keycloakVersions(code))
+            if (lacksFix(version))
+                add(exposed(lines[i], KEYCLOAK_FINDING, keycloakTitle(version), KEYCLOAK_FIX, "medium"));
+        for (const h of [...heldVersions(code), ...movableTypeSet(code), ...anacronPinned(code), ...mailcowSet(code), ...glpiSet(code)])
+            add(exposed(lines[h.index], h.name, h.title, h.fix, h.severity));
+    }
+    // --- WP Rocket, a WordPress plugin, kept at a release without the November 2026 fix ---
+    const rocket = rocketVersion(path, lines.map((l) => l.text));
+    if (rocket && rocketLacksFix(rocket[1]))
+        add(exposed(lines[rocket[0]], ROCKET_FINDING, rocketTitle(rocket[1]), ROCKET_FIX));
+    // --- GLPI, a help desk, and its GenericObject add-on ---
+    const desk = glpiCopy(path, lines.slice(0, GLPI_HEAD).map((l) => l.text));
+    if (desk)
+        add(exposed(lines[desk.index], desk.name, desk.title, desk.fix, desk.severity));
+    // --- Copies of Adminer under any name, and file sharing signed with a method that can be forged ---
+    const copy = adminerCopy(path, lines.slice(0, ADMINER_HEAD).map((l) => l.text));
+    for (const h of [...(copy ? [copy] : []), ...gmacSigning(path, () => lines.map((l) => (/^\s*(?:#|;|\/\/)/.test(l.text) ? "" : l.text)))])
+        add(exposed(lines[h.index], h.name, h.title, h.fix, h.severity));
+    // --- WordPress: old upload plugins, WordPress itself, and what an attack through them leaves behind ---
+    if (/\.(?:php\d?|phtml|pht|phar)\.?$|\.htaccess$/i.test(path)) {
+        const text = lines.map((l) => l.text);
+        for (const h of [wpPluginCopy(path, text), wpCoreCopy(path, text), wpPlanted(path, text), wpUploadsRun(path, text)])
+            if (h)
+                add(exposed(lines[h.index], h.name, h.title, h.fix, h.severity));
+    }
+    // --- Movable Type, a publishing system under attack, and its setup page ---
+    if (/(?:^|[\\/])(?:MT\.pm|mt-(?:check|check-unsafe|wizard)\.f?cgi)$/i.test(path)) {
+        const text = lines.map((l) => (/^\s*#/.test(l.text) ? "" : l.text));
+        const held = [movableTypeCopy(path, text), movableTypeWizard(path, text)];
+        for (const h of held)
+            if (h)
+                add(exposed(lines[h.index], h.name, h.title, h.fix, h.severity));
     }
     const seen = new Set();
     return hits

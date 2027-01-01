@@ -9,6 +9,7 @@
 // `benthic map`, which needs proof that the domain is yours.
 
 import { canTestHybrid, handshake, HYBRID_GROUPS, parseTarget, sshFindings, sshKexInit, type HandshakeFn, type SshFn, type WebTarget } from "./map-web.ts";
+import { CHAIN_ALGORITHM, chainVerdict } from "./ca-trust.ts";
 import { toFinding } from "./map-rank.ts";
 import { materialFindings, parseCertificate } from "./der.ts";
 import type { Finding, KeyMaterial } from "./types.ts";
@@ -112,6 +113,8 @@ export async function checkTlsQuick(t: WebTarget, hs: HandshakeFn = handshake, h
       certificate = { ...p.material, key: k ? (k.algorithm ? `${k.algorithm}${k.keySize ? `-${k.keySize}` : ""}${k.curve ? ` ${k.curve}` : ""}` : k.pqc?.algorithm) ?? undefined : undefined };
       findings.push(...materialFindings(t.label, 0, "CERTIFICATE", p).findings.map((f) => ({ ...f, snippet: `${t.label} certificate ${p.material.subject ?? ""}`.trim() })));
     }
+    const v = main.authorized && main.chain?.length ? chainVerdict(main.chain) : null;
+    if (v) findings.push({ kind: "config", ruleId: "tls-cert-p256-authority", title: `${t.label}: ${v.title}`, algorithm: CHAIN_ALGORITHM, primitive: "signature", risk: v.outlives ? "exposed" : "quantum-vulnerable", severity: v.outlives ? "high" : "low", file: t.label, line: 0, snippet: `${t.label} certificate chain`, fix: v.fix });
   }
   let cnsaResult: TlsCheck["cnsa"];
   if (cnsa && main.protocol === "TLSv1.3") {

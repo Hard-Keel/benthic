@@ -49,7 +49,7 @@ export function ociCertificate(c, target, now) {
     if (!k)
         return null;
     if (k.algorithm === "RSA signature" && k.bits < 2048)
-        return { target, ruleId: "cloud-cert-small-rsa", title: `Certificate uses a ${k.bits}-bit RSA key`, algorithm: "RSA", primitive: "signature", risk: "weak-now", severity: "high", keySize: k.bits, fix: "Reissue with at least a 2048-bit RSA key, or ECDSA P-256.", internetFacing: false };
+        return { target, ruleId: "cloud-cert-small-rsa", title: `Certificate uses a ${k.bits}-bit RSA key`, algorithm: "RSA", primitive: "signature", risk: "weak-now", severity: "high", keySize: k.bits, fix: "Reissue with an ECDSA P-384 key, or RSA of at least 3072 bits.", internetFacing: false };
     return { target, ruleId: "cloud-cert-quantum", title: `Certificate uses ${k.label}`, algorithm: k.algorithm, primitive: "signature", risk: "quantum-vulnerable", severity: "medium", keySize: k.bits, fix: CERT_FIX, internetFacing: false };
 }
 /** One certificate authority from `oci certs-mgmt certificate-authority list`. */

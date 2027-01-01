@@ -9,9 +9,16 @@ const SLASH_COMMENT = /\.(js|mjs|cjs|jsx|ts|mts|cts|tsx|go|java|kt|kts|scala|gro
 /** A line that is only a comment: //, /*, a * continuation, or # (not a shebang, Rust attribute or C preprocessor line). */
 export const COMMENT_LINE = /^\s*(?:\/\/|\/\*|\*(?:\s|\/|$)|#(?![!\[]|include|define|if|else|endif|pragma|import|undef|error))/;
 
+let stylePath: string | undefined;
+let styleHere = { hash: false, slash: false };
 /** Which comment markers a file's language uses after code on the same line. */
 export function commentStyle(path: string): { hash: boolean; slash: boolean } {
-  return { hash: HASH_COMMENT.test(path) || /\.php$/i.test(path), slash: SLASH_COMMENT.test(path) };
+  // Worked out once per file, not once per line.
+  if (path !== stylePath) {
+    stylePath = path;
+    styleHere = { hash: HASH_COMMENT.test(path) || /\.php$/i.test(path), slash: SLASH_COMMENT.test(path) };
+  }
+  return styleHere;
 }
 
 /**

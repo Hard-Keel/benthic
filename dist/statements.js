@@ -181,13 +181,13 @@ export function evidenceReadme(a, open, check, copied) {
     L.push("| PCI DSS 4.2.1.1 | An inventory of trusted keys and certificates | Certificates found by each run, in its run folder. Not a full key inventory |");
     L.push("| ISO/IEC 27001:2022 A.8.24 | Rules for the use of cryptography are defined and put in place | Evidence the rules are checked in practice, run after run |");
     L.push("| SOC 2 CC6.1 and CC6.7 | Logical access controls, and protection of data in transmission | Ongoing monitoring of the encryption behind both, with problems found and fixed |");
-    L.push("| NIST IR 8547 | Today's public-key algorithms are deprecated after 2030 and disallowed after 2035 | Counts of quantum-vulnerable items per run, showing progress over time |");
+    L.push("| NIST transition timelines (December 30, 2026) | Curves under 384 bits, such as P-256 and Ed25519, end after 2027. RSA, Diffie-Hellman and larger curves are planned to end after 2032 | Counts of quantum-vulnerable items per run, showing progress over time |");
     L.push("| CNSA 2.0 | NSA's timeline for moving National Security Systems to quantum-resistant algorithms | The same counts, for systems that follow it |", "");
     L.push("## Answers for insurance and vendor questionnaires", "");
     L.push(`- **Do you keep an inventory of the encryption in use?** Yes. Benthic has kept a scheduled inventory since ${first?.slice(0, 10) ?? from}. In this period, ${plural(runs.length, "run")} on ${plural(e.servers.length, "server")} were recorded and signed by Hard Keel's audit service.`);
     L.push("- **Do you monitor for weak or outdated encryption?** Yes. Each run is compared with the last, and new problems are raised the same day.");
     L.push(`- **Are any urgent problems open?** At each server's last run in the period, ${urgent ? `${plural(urgent, "urgent item")} (leaked secrets, encryption broken today, or exposed settings) were open` : "no urgent items (leaked secrets, encryption broken today, or exposed settings) were open"}.`);
-    L.push("- **Do you have a plan for post-quantum encryption?** Benthic tracks every quantum-vulnerable item on every run, so progress against the 2030 and 2035 dates can be shown.", "");
+    L.push("- **Do you have a plan for post-quantum encryption?** Benthic tracks every quantum-vulnerable item on every run, so progress against NIST's 2027 and 2032 dates can be shown.", "");
     if (a.note)
         L.push("---", "", a.note, "");
     return L.join("\n");

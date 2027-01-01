@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: PolyForm-Shield-1.0.0
 // Copyright 2026 Hard Keel (https://hardkeel.com)
-// This machine: reads local encryption settings only. No network connections, no changes,
-// and private keys are never opened (only .pub files and certificates).
+// This machine: reads local encryption settings, from the package list only whether anacron is there, and what the
+// web server on it serves (map-iis.ts). No network connections, no changes, and private keys are never opened (only
+// .pub files and certificates).
 
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { X509Certificate } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import { closeSync, lstatSync, openSync, readdirSync, readFileSync, readSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { posix } from "node:path";
+import { ANACRON_FINDING, ANACRON_FIX, anacronInstalled, anacronTitle } from "./anacron.ts";
 import { ALGORITHMS } from "./rules.ts";
 import type { ActivityLog } from "./map-activity.ts";
 import { emptyResult, type AreaResult, type MapFinding } from "./map-types.ts";
-import { certKey, certSignature, sshFindings } from "./map-web.ts";
+import { checkWebServer } from "./map-iis.ts";
+import { certKey, certSignature, SSH_KEY_FIX, sshFindings } from "./map-web.ts";
+import { sshQuantumSafeKey } from "./suites.ts";
 
 export interface HostIO {
   platform: NodeJS.Platform;
@@ -19,6 +23,10 @@ export interface HostIO {
   read(path: string): string | null; // null when missing or unreadable
   list(dir: string): string[] | null;
   run(cmd: string, args: string[]): string | null; // stdout+stderr, null on failure
+  /** What a path is, without following links. Left out where there is no disk to look at. */
+  stat?(path: string): { dir: boolean; file: boolean; size: number; born: number } | null;
+  /** The first bytes of a file. */
+  head?(path: string, bytes: number): Buffer | null;
 }
 
 export const realIO: HostIO = {
@@ -38,15 +46,32 @@ export const realIO: HostIO = {
       return null;
     }
   },
-  run(cmd, args) {
+  stat(p) {
     try {
-      return execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 15000, windowsHide: true });
-    } catch (e) {
-      // ssh -V prints to stderr and some tools exit non-zero while still answering.
-      const err = e as { stdout?: string; stderr?: string };
-      const out = `${err.stdout ?? ""}${err.stderr ?? ""}`;
-      return out || null;
+      const s = lstatSync(p);
+      // Some file systems keep no creation time; the last change stands in for it.
+      return { dir: s.isDirectory(), file: s.isFile(), size: s.size, born: s.birthtimeMs > 0 ? s.birthtimeMs : s.mtimeMs };
+    } catch {
+      return null;
     }
+  },
+  head(p, bytes) {
+    let fd: number | undefined;
+    try {
+      fd = openSync(p, "r");
+      const b = Buffer.alloc(bytes);
+      return b.subarray(0, readSync(fd, b, 0, bytes, 0));
+    } catch {
+      return null;
+    } finally {
+      if (fd !== undefined) closeSync(fd);
+    }
+  },
+  run(cmd, args) {
+    // ssh -V answers on stderr and exits cleanly; some tools exit non-zero while still answering.
+    const r = spawnSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 15000, windowsHide: true });
+    const out = r.status === 0 && r.stdout ? r.stdout : `${r.stdout ?? ""}${r.stderr ?? ""}`;
+    return out || null;
   },
 };
 
@@ -71,13 +96,13 @@ export function parseSshd(text: string, io?: HostIO, dir?: string, out: SshdSett
     const val = m[2].trim();
     if (key === "include" && io && dir) {
       for (const pattern of val.split(/\s+/)) {
-        const full = pattern.startsWith("/") || /^[A-Za-z]:/.test(pattern) ? pattern : join(dir, pattern);
+        const full = pattern.startsWith("/") || /^[A-Za-z]:/.test(pattern) ? pattern : posix.join(dir, pattern); // forward slashes open files on Windows too
         const star = full.lastIndexOf("*");
         if (star >= 0) {
           const folder = full.slice(0, full.lastIndexOf("/", star));
           const suffix = full.slice(star + 1);
           for (const f of (io.list(folder) ?? []).filter((n) => n.endsWith(suffix)).sort()) {
-            const t = io.read(join(folder, f));
+            const t = io.read(posix.join(folder, f));
             if (t) parseSshd(t, undefined, undefined, out);
           }
         } else {
@@ -111,12 +136,18 @@ function checkSshd(io: HostIO, log: ActivityLog, res: AreaResult): void {
   log.record("host", path, "read SSH server settings");
   res.checked.push(path);
   const s = parseSshd(text, io, dir);
-  const version = opensshVersion(io.run("ssh", ["-V"]));
+  // On Windows, Git often puts its own ssh first. The one beside Windows' SSH server is the one to ask.
+  const own = "C:/Windows/System32/OpenSSH/ssh.exe";
+  const ssh = io.platform === "win32" && io.stat?.(own)?.file ? own : "ssh";
+  const version = opensshVersion(io.run(ssh, ["-V"]));
   log.record("host", "ssh -V", "read the installed OpenSSH version");
 
   const kex = explicit(s.kex);
   // Defaults: OpenSSH 9.0 added sntrup761x25519 by default, 9.9 added mlkem768x25519.
-  const defaultPqc = version !== null && version >= 9.0;
+  // Some builds leave them out (Windows' own may), so the program is asked what it knows, where it can answer.
+  const knows = !kex && version !== null && version >= 9.0 ? io.run(ssh, ["-Q", "kex"]) : null;
+  if (knows) log.record("host", "ssh -Q kex", "read which key exchanges OpenSSH knows");
+  const defaultPqc = version !== null && version >= 9.0 && !(knows && /^curve25519-sha256/m.test(knows) && !/^(sntrup761|mlkem768)x25519/m.test(knows));
   const lists = {
     kex: kex ?? (defaultPqc ? ["sntrup761x25519-sha512"] : ["curve25519-sha256"]),
     ciphers: explicit(s.ciphers) ?? [],
@@ -135,7 +166,10 @@ function checkSshd(io: HostIO, log: ActivityLog, res: AreaResult): void {
 /** Type and size of an OpenSSH public key line. Never reads private keys. */
 export function sshPublicKey(line: string): { type: string; bits?: number } | null {
   const m = line.trim().match(/^(ssh-rsa|ssh-dss|ssh-ed25519|ssh-ed448|ecdsa-sha2-nistp\d+|sk-[a-z0-9@.-]+)\s+([A-Za-z0-9+/=]+)/);
-  if (!m) return null;
+  if (!m) {
+    const type = line.trim().match(/^([a-z0-9@._-]{8,80})\s+AAAA[A-Za-z0-9+/=]+/)?.[1];
+    return type && sshQuantumSafeKey(type) ? { type } : null;
+  }
   if (m[1] !== "ssh-rsa") return { type: m[1] };
   try {
     const b = Buffer.from(m[2], "base64");
@@ -163,26 +197,32 @@ function keyFinding(path: string, k: { type: string; bits?: number }, role: stri
   if (k.type === "ssh-dss") return { ...base, ruleId: "host-key-dsa", title: `${role} uses DSA`, algorithm: "DSA", primitive: "signature", risk: "weak-now", severity: "high", fix: ALGORITHMS.DSA.fix };
   if (k.type === "ssh-rsa" && k.bits && k.bits < 2048) return { ...base, ruleId: "host-key-small-rsa", title: `${role} uses a ${k.bits}-bit RSA key`, algorithm: "RSA", primitive: "signature", risk: "weak-now", severity: "high", keySize: k.bits, fix: "Replace with an Ed25519 key, or RSA of at least 3072 bits." };
   const alg = k.type === "ssh-rsa" ? "RSA signature" : k.type.includes("ed25519") ? "Ed25519" : k.type.includes("ed448") ? "Ed448" : "ECDSA";
-  return { ...base, ruleId: "host-key-quantum", title: `${role} uses ${alg === "RSA signature" ? `${k.bits ?? ""}-bit RSA`.trim() : alg}`, algorithm: alg, primitive: "signature", risk: "quantum-vulnerable", severity: "medium", keySize: k.bits, fix: "Keep it for now; plan to move to post-quantum signatures once OpenSSH supports them." };
+  return { ...base, ruleId: "host-key-quantum", title: `${role} uses ${alg === "RSA signature" ? `${k.bits ?? ""}-bit RSA`.trim() : alg}`, algorithm: alg, primitive: "signature", risk: "quantum-vulnerable", severity: "medium", keySize: k.bits, fix: SSH_KEY_FIX };
 }
 
 function checkKeyFiles(io: HostIO, log: ActivityLog, res: AreaResult): void {
   const dirs: [string, string][] = [
     [io.platform === "win32" ? "C:/ProgramData/ssh" : "/etc/ssh", "SSH host key"],
-    [join(io.home, ".ssh"), "Your SSH key"],
+    [posix.join(io.home.split("\\").join("/"), ".ssh"), "Your SSH key"],
   ];
   for (const [dir, role] of dirs) {
     const names = io.list(dir);
     if (!names) continue;
     for (const name of names.filter((n) => n.endsWith(".pub")).sort()) {
-      const path = join(dir, name).split("\\").join("/");
+      const path = posix.join(dir, name);
       const text = io.read(path);
       if (!text) continue;
       log.record("host", path, "read public key type and size");
       const k = sshPublicKey(text);
       if (!k) continue;
+      const safe = sshQuantumSafeKey(k.type);
+      if (safe === "trial") {
+        res.skipped.push({ target: path, reason: `${k.type} comes from a test version, and OpenSSH 10.6 and later don't accept it; make a new key` });
+        continue;
+      }
       res.checked.push(path);
-      res.findings.push(keyFinding(path, k, role));
+      if (safe) res.strengths.push({ area: "host", target: path, algorithm: "ML-DSA", title: `${role} is quantum-safe (${k.type})` });
+      else res.findings.push(keyFinding(path, k, role));
     }
   }
 }
@@ -223,6 +263,19 @@ function checkOpenssl(io: HostIO, log: ActivityLog, res: AreaResult): void {
   }
 }
 
+// ---------- a package that carried a back door ----------
+
+const DPKG_STATUS = "/var/lib/dpkg/status";
+function checkAnacron(io: HostIO, log: ActivityLog, res: AreaResult): void {
+  if (io.platform !== "linux") return;
+  const text = io.read(DPKG_STATUS);
+  if (text === null) return;
+  log.record("host", DPKG_STATUS, "read which anacron package is installed");
+  res.checked.push(DPKG_STATUS);
+  const a = anacronInstalled(text);
+  if (a) res.findings.push({ area: "host", target: DPKG_STATUS, internetFacing: false, ruleId: "host-anacron-backdoor", title: anacronTitle(a.version), algorithm: ANACRON_FINDING, primitive: "setting", risk: "exposed", severity: "high", fix: ANACRON_FIX });
+}
+
 // ---------- certificates ----------
 
 function certFromPem(pem: string): X509Certificate | null {
@@ -238,9 +291,9 @@ export function localCertFindings(c: { keyType: string; bits?: number; sigWeak?:
   const out: MapFinding[] = [];
   if (c.notAfter < now) out.push({ ...base, ruleId: "host-cert-expired", title: `${c.label} has expired`, algorithm: "Expired certificate", primitive: "protocol", risk: "weak-now", severity: "medium", fix: "Renew or remove the expired certificate." });
   if (c.sigWeak) out.push({ ...base, ruleId: "host-cert-weak-signature", title: `${c.label} is signed with SHA-1`, algorithm: "SHA-1", primitive: "hash", risk: "weak-now", severity: "high", fix: "Reissue it signed with SHA-256 or stronger." });
-  if (c.keyType === "RSA" && c.bits && c.bits < 2048) out.push({ ...base, ruleId: "host-cert-small-rsa", title: `${c.label} uses a ${c.bits}-bit RSA key`, algorithm: "RSA", primitive: "signature", risk: "weak-now", severity: "high", keySize: c.bits, fix: "Reissue with at least a 2048-bit RSA key, or ECDSA P-256." });
+  if (c.keyType === "RSA" && c.bits && c.bits < 2048) out.push({ ...base, ruleId: "host-cert-small-rsa", title: `${c.label} uses a ${c.bits}-bit RSA key`, algorithm: "RSA", primitive: "signature", risk: "weak-now", severity: "high", keySize: c.bits, fix: "Reissue with an ECDSA P-384 key, or RSA of at least 3072 bits." });
   else if (c.keyType === "RSA" || c.keyType === "ECDSA" || c.keyType === "Ed25519") {
-    out.push({ ...base, ruleId: c.isCa ? "host-ca-quantum" : "host-cert-quantum", title: `${c.label} uses ${c.keyType === "RSA" ? `${c.bits ?? ""}-bit RSA`.trim() : c.keyType}`, algorithm: c.keyType === "RSA" ? "RSA signature" : c.keyType, primitive: "signature", risk: "quantum-vulnerable", severity: "medium", keySize: c.bits, longLived: c.isCa, fix: c.isCa ? "Certificate authorities stay trusted for years: plan an ML-DSA authority by 2030." : "Plan to move to ML-DSA certificates once your certificate authority offers them." });
+    out.push({ ...base, ruleId: c.isCa ? "host-ca-quantum" : "host-cert-quantum", title: `${c.label} uses ${c.keyType === "RSA" ? `${c.bits ?? ""}-bit RSA`.trim() : c.keyType}`, algorithm: c.keyType === "RSA" ? "RSA signature" : c.keyType, primitive: "signature", risk: "quantum-vulnerable", severity: "medium", keySize: c.bits, longLived: c.isCa, fix: c.isCa ? "Certificate authorities stay trusted for years: plan an ML-DSA authority now." : "Plan to move to ML-DSA certificates once your certificate authority offers them." });
   }
   return out;
 }
@@ -325,7 +378,7 @@ function checkWindows(io: HostIO, log: ActivityLog, res: AreaResult): void {
 
 export function runHost(log: ActivityLog, io: HostIO = realIO): AreaResult {
   const res = emptyResult("host");
-  for (const step of [checkSshd, checkKeyFiles, checkOpenssl, checkLinuxCerts, checkWindows]) {
+  for (const step of [checkSshd, checkKeyFiles, checkOpenssl, checkAnacron, checkLinuxCerts, checkWindows, checkWebServer]) {
     try {
       step(io, log, res);
     } catch (e) {

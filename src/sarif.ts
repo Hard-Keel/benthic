@@ -4,6 +4,7 @@
 
 import type { Finding } from "./types.ts";
 import { violationLabel, type PolicyViolation } from "./policy.ts";
+import { lastYearSentence } from "./deadlines.ts";
 import { shortLabel } from "./report.ts";
 import { HELP_URI, fingerprints, securitySeverity, worstOf, type Sev } from "./sarif-common.ts";
 
@@ -31,7 +32,7 @@ function tags(f: Finding): string[] {
 }
 
 function whenText(f: Finding): string {
-  if (f.risk === "quantum-vulnerable") return "Safe today, but a large quantum computer will be able to break it. NIST plans to phase it out between 2030 and 2035.";
+  if (f.risk === "quantum-vulnerable") return `A large quantum computer will be able to break it. ${lastYearSentence(f)}`;
   if (f.risk === "secret") return "Anyone who can read the repository can use it.";
   return "Fix this now. It doesn't take a quantum computer to break.";
 }

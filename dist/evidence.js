@@ -14,6 +14,7 @@ import { COMMUNITY_RULES } from "./community-rules.js";
 import { parseYaml } from "./yaml.js";
 import { namedPolicy, SUITES } from "./suites.js";
 import { protocolUse } from "./protocols.js";
+import { NIST_DATES } from "./deadlines.js";
 import { inSkipped } from "./walk.js";
 /** The day the rule tables and viability notes were last checked against current guidance. Bump it with them. */
 export const RULES_UPDATED = "2026-12-03";
@@ -86,8 +87,7 @@ export function globMatch(pattern, path) {
     }
     return new RegExp(`^${re}$`).test(path);
 }
-const SP800_131 = "NIST SP 800-131A Rev. 2";
-const IR8547 = "NIST IR 8547";
+const SIKE_SOURCE = "Castryck and Decru, 2022 (eprint 2022/975)";
 /** What an algorithm protects, from the rule that found it and where. A first guess for the reviewer to confirm. */
 export function purposeOf(o) {
     if (o.protocol === "tls")
@@ -186,10 +186,10 @@ function inventoryRow(i, at, seen = "code") {
         line: i.line,
         setting: "",
         seen,
-        strength: i.caution || i.family === "MD5" || i.family === "SHA-1" ? "legacy" : "strong",
-        quantum: i.risk === "quantum-vulnerable" ? "breakable" : i.risk === "quantum-safe" || symmetric ? "safe" : "depends",
+        strength: i.algorithm === "SIKE" ? "weak" : i.caution || i.family === "MD5" || i.family === "SHA-1" ? "legacy" : "strong",
+        quantum: i.risk === "quantum-vulnerable" || i.family === "SIKE" ? "breakable" : i.risk === "quantum-safe" || symmetric ? "safe" : "depends",
         why: i.caution ?? i.note ?? (symmetric ? "Approved; key or digest length holds against quantum search." : "Approved post-quantum algorithm."),
-        source: i.family.startsWith("ML-KEM") ? "FIPS 203" : i.family.startsWith("ML-DSA") ? "FIPS 204" : i.family.startsWith("SLH-DSA") ? "FIPS 205" : /XMSS|LMS|HSS/.test(i.family) ? "NIST SP 800-208" : SP800_131,
+        source: i.family.startsWith("ML-KEM") ? "FIPS 203" : i.family.startsWith("ML-DSA") ? "FIPS 204" : i.family.startsWith("SLH-DSA") ? "FIPS 205" : /XMSS|LMS|HSS/.test(i.family) ? "NIST SP 800-208" : i.family === "SIKE" ? SIKE_SOURCE : /^(SQIsign|MIKE)$/.test(i.family) ? "Not a NIST standard" : NIST_DATES,
     };
 }
 function findingRow(f, at, seen = "code") {
@@ -207,7 +207,7 @@ function findingRow(f, at, seen = "code") {
         strength: weak ? "weak" : "strong",
         quantum: "breakable",
         why: weak ? `${f.title}. ${f.fix}` : `Strong today; ${f.title.charAt(0).toLowerCase()}${f.title.slice(1)}. ${f.fix}`,
-        source: weak ? SP800_131 : IR8547,
+        source: f.algorithm.startsWith("SIKE") ? SIKE_SOURCE : weak ? NIST_DATES : NIST_DATES,
     };
 }
 /** Rows from a saved "benthic cloud --format json" result. Named TLS policies are expanded to their suites. */
@@ -236,7 +236,7 @@ export function cloudRows(json, place) {
             continue;
         rows.push({
             ...findingRow({ kind: "crypto", ruleId: String(f.ruleId ?? "cloud"), title: String(f.title ?? f.algorithm ?? ""), algorithm: String(f.algorithm ?? "unknown"), primitive: (f.primitive ?? "setting"), risk: (f.risk === "ok" ? "quantum-vulnerable" : f.risk ?? "quantum-vulnerable"), severity: "low", file: target, line: 0, snippet: "", fix: String(f.fix ?? ""), ...(f.keySize ? { keySize: f.keySize } : {}) }, at, "cloud"),
-            ...(f.risk === "ok" ? { strength: "strong", quantum: "safe", why: "Already quantum-safe.", source: IR8547 } : {}),
+            ...(f.risk === "ok" ? { strength: "strong", quantum: "safe", why: "Already quantum-safe.", source: NIST_DATES } : {}),
         });
     }
     for (const i of o.inventory ?? [])

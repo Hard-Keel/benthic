@@ -3,18 +3,28 @@
 // Core scanner: runs crypto and secret rules over file contents.
 
 import { ALGORITHMS, CRYPTO_RULES, curveIn, langFor } from "./rules.ts";
+import { KEYCLOAK_FINDING, KEYCLOAK_FIX_OUTSIDE, setsOutsideProvider } from "./keycloak.ts";
 import { findPem } from "./der.ts";
 import { findLibraries, type Library } from "./deps.ts";
 import { COMMENT_LINE, blankRegexLiterals, stripTrailingComment } from "./comments.ts";
 import { fileConstants, statementAt, substitute, unaliasPython, type Constant } from "./structure.ts";
 import { goModules, projectContext, type FileContext, type PreparedFile } from "./project.ts";
 import { scanInfra } from "./infra.ts";
-import { entropy, findEnvPairSecret, findSecrets, GENERIC_RULES, mask, PROVIDER_RULES, redactSecrets } from "./secrets.ts";
+import { PLANTED_FINDING, wpUploadedProgram } from "./wpplugins.ts";
+import { findAgentSigns, isAgentFile } from "./agent-files.ts";
+import { LIVEWIRE_FINDING, livewireFix, livewireInLock, livewireLacksFix, livewireTitle, readsComposerLock, usesPaging } from "./livewire.ts";
+import { findPoisoned, isLockFile, POISONED_FINDING, readsPoisoned } from "./poisoned.ts";
+import { MAILCOW_FINDING, webmailOff } from "./mailcow.ts";
+import { findUitars, readsUitars } from "./uitars.ts";
+import { findOpenVite, readsVite, VITE_FINDING, viteFix, viteTitle, type ViteFile } from "./vite.ts";
+import { findServerSigns, SCRIPT_PAGE, WEB_CONFIG } from "./web-shell.ts";
+import { entropy, findEnvPairSecret, findSecrets, GENERIC_RULES, mask, PROVIDER_RULES, redactSecrets, rulesForPath, type SecretRule } from "./secrets.ts";
 import { findPqc, type PqcSignal } from "./pqc.ts";
 import { findInventory, uncountedHash, type InventoryItem } from "./inventory.ts";
 import { findProtocols, type ProtocolUse } from "./protocols.ts";
 import { communityRulesFor } from "./community.ts";
 import { LOCALE_PATH, inDetectionTable, inProse, isTranslationFile } from "./prose.ts";
+import { couldMatch, runEnd } from "./prefilter.ts";
 import type { Finding, ScanResult } from "./types.ts";
 
 const MAX_LINE = 2000;
@@ -51,6 +61,18 @@ export function shouldScan(path: string): boolean {
   return true;
 }
 
+/** A lock file outside the folders packages are unpacked into. Read for poisoned releases alone (poisoned.ts). */
+export function readsLock(path: string): boolean {
+  return isLockFile(path) && !SKIP_PATH.test(path);
+}
+
+function poisonedIn(path: string, lines: { no: number; text: string }[], code: string[]): Finding[] {
+  return findPoisoned(path, code).map((p) => ({
+    kind: "config", ruleId: "poisoned-ai-package", title: p.title, algorithm: POISONED_FINDING, primitive: "setting", risk: "exposed", severity: p.severity,
+    file: path, line: lines[p.index].no, snippet: trimSnippet(lines[p.index].text), fix: p.fix,
+  }));
+}
+
 /** A source line for output: secrets masked first, then shortened, so a cut can't leave part of a secret showing. */
 export function trimSnippet(line: string): string {
   const t = redactSecrets(line).trim();
@@ -63,6 +85,8 @@ export function trimSnippet(line: string): string {
  *                  (used for pull requests: only what the change added).
  */
 export function scanFile(path: string, content: string, onlyLines?: Set<number>, ctx: LinesContext = {}): Finding[] {
+  // A program in WordPress's uploads folder can carry zero bytes to pass for a picture (wpplugins.ts). Anything else with them is binary.
+  if (content.includes("\u0000") && wpUploadedProgram(path)) content = content.replace(/\u0000/g, " ");
   if (content.includes("\u0000") || isInventoryDocument(path, content)) return []; // binary, or a CBOM or SARIF report
   const lines = content.split(/\r?\n/).map((text, i) => ({ no: i + 1, text }));
   // Scan the whole file so settings see their surrounding block, then keep only the lines asked for.
@@ -111,16 +135,24 @@ function viaOf(path: string, used: Constant[]): NonNullable<Finding["via"]> {
 }
 
 export function scanLines(path: string, lines: { no: number; text: string }[], ctx: LinesContext = {}): Finding[] {
+  if (readsLock(path)) return poisonedIn(path, lines, lines.map((l) => l.text));
   if (!shouldScan(path)) return [];
   const lang = langFor(path);
+  // What the path says about the file, asked once and not again for every line.
+  const isTest = TEST_PATH.test(path);
+  const isTypes = TYPES_FILE.test(path);
+  const isDoc = DOC_FILE.test(path);
+  const isLocale = LOCALE_PATH.test(path);
+  const inExamples = EXAMPLE_PATH.test(path);
+  const isExample = EXAMPLE_FILE.test(path);
   const rules = [...CRYPTO_RULES.filter((r) => r.langs.includes("any") || (lang !== null && r.langs.includes(lang))), ...communityRulesFor(path)];
   const findings: Finding[] = [];
   const prep = ctx.prepared ?? prepareLines(path, lines);
   const codeLines = prep.codeLines;
   const importBlock = importBlockLines(lang, codeLines);
   // This file's constants, and the ones it imports from other files (its own win on a clash).
-  const consts = ctx.project?.imported.size && !TEST_PATH.test(path) && !TYPES_FILE.test(path) ? new Map([...ctx.project.imported, ...prep.consts]) : prep.consts;
-  const scopes = TEST_PATH.test(path) ? [] : (ctx.project?.params ?? []);
+  const consts = ctx.project?.imported.size && !isTest && !isTypes ? new Map([...ctx.project.imported, ...prep.consts]) : prep.consts;
+  const scopes = isTest ? [] : (ctx.project?.params ?? []);
   const yaml = /\.ya?ml$/i.test(path);
   // A translation catalog is text shown to people: it names algorithms, it doesn't use them.
   const catalog = isTranslationFile(path, lines.map((l) => l.text));
@@ -139,15 +171,15 @@ export function scanLines(path: string, lines: { no: number; text: string }[], c
   };
 
   /** Run the encryption rules over one piece of code, reported at lines[idx]. */
-  const matchCrypto = (code: string, raw: string, idx: number): Finding[] => {
+  const matchCrypto = (code: string, raw: string, idx: number, among = rules): Finding[] => {
     const out: Finding[] = [];
-    for (const rule of rules) {
+    for (const rule of among) {
      // One line can name two algorithms through the same rule: {"default": "ES256", "legacy": "RS256"}.
      const seen = new Set<string>();
      // A rule that names the text it needs is skipped, without running its pattern, on a line that has none of it.
      if (rule.needs && !rule.needs.some((n) => code.includes(n))) continue;
      for (const m of matchesOf(code, rule.pattern)) {
-      const algorithm = typeof rule.algorithm === "string" ? rule.algorithm : rule.algorithm(m);
+      const algorithm = typeof rule.algorithm === "string" ? rule.algorithm : rule.algorithm(m, { lines: codeLines, idx });
       if (!algorithm || seen.has(algorithm)) continue;
       // A sentence that names it ("Your files are protected with ML-KEM-768") doesn't use it.
       if (inProse(code, m.index ?? 0, (m.index ?? 0) + m[0].length, path)) continue;
@@ -221,24 +253,35 @@ export function scanLines(path: string, lines: { no: number; text: string }[], c
     }
   };
 
+  // The rules worth trying on the lines up to runStop, for the code and for secrets.
+  const rawLines = lines.map((l) => (l.text.length > MAX_LINE ? "" : l.text));
+  let runStop = 0;
+  let codeRules = rules;
+  let secretRules: SecretRule[] = [];
+
   for (let idx = 0; idx < lines.length; idx++) {
     const { no: lineNo, text: raw } = lines[idx];
+    if (idx >= runStop) {
+      runStop = runEnd(rawLines, idx);
+      codeRules = couldMatch(rules, codeLines.slice(idx, runStop).join("\n"));
+      secretRules = couldMatch(rulesForPath(path), rawLines.slice(idx, runStop).join("\n"));
+    }
     // A very long line (minified code, a one-line JSON key file) is only checked for a service's own token formats and private keys.
     const longLine = raw.length > MAX_LINE;
 
     // Secrets: every text file.
-    const hits = findSecrets(raw, path, longLine ? LONG_LINE_SECRET_RULES : undefined);
+    const hits = longLine ? findSecrets(raw, path, LONG_LINE_SECRET_RULES) : findSecrets(raw, path, undefined, secretRules);
     // A container env entry in YAML: the name is on the line above its value.
     if (yaml && !hits.length && !longLine && idx > 0 && /^\s*value:/.test(raw)) hits.push(...findEnvPairSecret(lines[idx - 1].text, raw));
     for (const hit of hits) {
       // A private-key header only counts when real key material follows it (docs often show "XXXX").
       if (hit.rule.id === "private-key" && !hasKeyMaterial(raw, lines[idx + 1])) continue;
       // Docs are full of example passwords; only specific token formats count there.
-      if (GENERIC_RULES.has(hit.rule.id) && (DOC_FILE.test(path) || LOCALE_PATH.test(path) || TYPES_FILE.test(path) || COMMENT_LINE.test(raw))) continue;
-      if ((hit.rule.id === "db-url-password" || hit.rule.id === "connection-string-password") && DOC_FILE.test(path)) continue;
+      if (GENERIC_RULES.has(hit.rule.id) && (isDoc || isLocale || isTypes || COMMENT_LINE.test(raw))) continue;
+      if ((hit.rule.id === "db-url-password" || hit.rule.id === "connection-string-password") && isDoc) continue;
       // Test code is full of throwaway passwords and keys, but a service's own live token format counts there too.
-      if (TEST_PATH.test(path) && !(PROVIDER_RULES.has(hit.rule.id) && looksLive(hit.value))) continue;
-      if (LOOSE_SECRET_RULES.has(hit.rule.id) && (EXAMPLE_PATH.test(path) || EXAMPLE_FILE.test(path) || DOC_FILE.test(path))) continue;
+      if (isTest && !(PROVIDER_RULES.has(hit.rule.id) && looksLive(hit.value))) continue;
+      if (LOOSE_SECRET_RULES.has(hit.rule.id) && (inExamples || isExample || isDoc)) continue;
       findings.push({
         kind: "secret",
         ruleId: hit.rule.id,
@@ -256,11 +299,11 @@ export function scanLines(path: string, lines: { no: number; text: string }[], c
     if (longLine) continue;
 
     // Crypto: language-scoped rules. Type declarations and comments describe code; they don't run it.
-    if (TYPES_FILE.test(path) || COMMENT_LINE.test(raw)) continue;
+    if (isTypes || COMMENT_LINE.test(raw)) continue;
     // In settings, a deny list names what is turned off.
     if ((lang === "config" || lang === "any") && deniesOnLine(raw)) continue;
     // Encryption in test code is not what ships, so it stays out of the inventory and the check.
-    if (TEST_PATH.test(path)) continue;
+    if (isTest) continue;
     if (catalog) continue;
     // A comment after the code describes it, and a regular expression only names an algorithm.
     const code = codeLines[idx];
@@ -269,7 +312,7 @@ export function scanLines(path: string, lines: { no: number; text: string }[], c
     if (importBlock.has(idx) || (lang && IMPORT_LINE[lang]?.test(code))) continue;
     // A detection rule or a finding record: { id: "ecdh", name: "ECDH", severity: "high" } looks for ECDH.
     if (inDetectionTable(codeLines, idx)) continue;
-    const direct = matchCrypto(code, raw, idx);
+    const direct = matchCrypto(code, raw, idx, codeRules);
     findings.push(...direct);
     // The same line with the file's constants filled in: key_size=KEY_BITS, getInstance(TRANSFORM).
     const sub = substitute(code, consts);
@@ -326,10 +369,31 @@ export function scanLines(path: string, lines: { no: number; text: string }[], c
   settleDerived(findings, derived);
   if (ctx.onDerived) for (const [f, how] of derived) if (how.sources?.length && findings.includes(f)) ctx.onDerived(f, how.sources);
   // Certificates and public keys committed as PEM, read for their real algorithm and size.
-  if (!TEST_PATH.test(path) && !EXAMPLE_PATH.test(path) && !EXAMPLE_FILE.test(path) && !DOC_FILE.test(path)) findings.push(...findPem(path, lines).findings);
+  if (!isTest && !inExamples && !isExample && !isDoc) findings.push(...findPem(path, lines).findings);
   joinJwk(findings, lang, lines);
   // Infrastructure config: test fixtures and examples are written to be wrong or to show options.
-  if (!TEST_PATH.test(path) && !EXAMPLE_PATH.test(path)) findings.push(...scanInfra(path, lines));
+  if (!isTest && !inExamples) {
+    findings.push(...scanInfra(path, lines));
+    // A page left behind by an attacker, or a setting that makes odd files run. Read across lines, and
+    // reported at the real line number when only a change's lines are here.
+    // A planted page in a folder where WordPress keeps files is already named by its own check, with its own advice.
+    if ((SCRIPT_PAGE.test(path) || WEB_CONFIG.test(path)) && !findings.some((f) => f.algorithm === PLANTED_FINDING && f.severity === "critical")) {
+      for (const f of findServerSigns(path, lines.map((l) => l.text).join("\n"))) {
+        const at = lines[f.line - 1];
+        findings.push({ ...f, line: at?.no ?? f.line, snippet: trimSnippet(at?.text ?? "") });
+      }
+    }
+  }
+  // Files that make an AI assistant or an editor run something. A worm plants them in any folder, so test and
+  // example folders count too. Reported at the real line number when only a change's lines are here.
+  if (isAgentFile(path)) {
+    for (const f of findAgentSigns(path, lines.map((l) => l.text).join("\n"))) {
+      const at = lines[f.line - 1];
+      findings.push({ ...f, line: at?.no ?? f.line, snippet: trimSnippet(at?.text ?? "") });
+    }
+  }
+  // An AI package at a release an intruder published. A test or example folder installs it just the same.
+  if (readsPoisoned(path)) findings.push(...poisonedIn(path, lines, codeLines));
   // Every snippet shown anywhere, whatever kind of finding it belongs to, has its secrets masked.
   for (const f of findings) {
     if (f.snippet) f.snippet = redactSecrets(f.snippet);
@@ -406,13 +470,19 @@ function combos(lists: Constant[][]): Constant[][] {
   return out;
 }
 
-/** An RSA key under 2048 bits is weak today, not only later. */
+/** An RSA key or a classic Diffie-Hellman group under 2048 bits is weak today, not only later. */
 function withKeySize(f: Finding): Finding {
   if (f.keySize !== undefined && f.algorithm.startsWith("RSA") && f.keySize < 2048) {
     f.title = `RSA-${f.keySize} is weak today and breakable by quantum computers`;
     f.severity = "high";
     f.risk = "weak-now";
     f.fix = "Use 3072-bit keys or larger now, then plan the move to post-quantum methods.";
+  }
+  if (f.keySize !== undefined && f.algorithm === "DH" && f.keySize < 2048) {
+    f.title = `Diffie-Hellman in a ${f.keySize}-bit group is weak today and breakable by quantum computers`;
+    f.severity = "high";
+    f.risk = "weak-now";
+    f.fix = "Use a 3072-bit group or larger now, and add ML-KEM to the exchange.";
   }
   return f;
 }
@@ -560,6 +630,11 @@ export function scanFiles(files: { path: string; content: string; onlyLines?: Se
   const project = forProject.length ? projectContext(forProject, goModules(files)) : new Map<string, FileContext>();
   const derivedAt: { f: Finding; sources: { file: string; line: number }[] }[] = [];
   for (const f of files) {
+    if (readsLock(f.path)) {
+      filesScanned++;
+      findings.push(...scanFile(f.path, f.content, f.onlyLines));
+      continue;
+    }
     if (!shouldScan(f.path)) continue;
     filesScanned++;
     if (isInventoryDocument(f.path, f.content)) continue;
@@ -584,6 +659,54 @@ export function scanFiles(files: { path: string; content: string; onlyLines?: Se
       if (!EXAMPLE_FILE.test(f.path) && !DOC_FILE.test(f.path) && !f.content.includes("\u0000") && (f.content.includes("-----BEGIN ") || f.content.includes("x5c"))) {
         inventory.push(...findPem(f.path, f.content.split(/\r?\n/).map((text, i) => ({ no: i + 1, text }))).inventory.filter(keep));
       }
+    }
+  }
+  // An old Keycloak matters most where the project also lets people in through an outside provider.
+  const keycloaks = findings.filter((f) => f.algorithm === KEYCLOAK_FINDING);
+  if (keycloaks.length && files.some((f) => !TEST_PATH.test(f.path) && !EXAMPLE_PATH.test(f.path) && setsOutsideProvider(f.path, f.content))) {
+    for (const f of keycloaks) Object.assign(f, { severity: "high", fix: KEYCLOAK_FIX_OUTSIDE });
+  }
+  // mailcow's hole is in its webmail, so a mailcow.conf beside the compose file that turns that off closes it.
+  for (const c of findings.some((f) => f.algorithm === MAILCOW_FINDING) ? files.filter((f) => webmailOff(f.path, f.content)) : []) {
+    const dir = c.path.slice(0, c.path.lastIndexOf("/") + 1);
+    for (let i = findings.length - 1; i >= 0; i--) if (findings[i].algorithm === MAILCOW_FINDING && findings[i].file.slice(0, findings[i].file.lastIndexOf("/") + 1) === dir) findings.splice(i, 1);
+  }
+  // Vite's development server opened to the network, where the project also holds a release without the fix.
+  const viteFiles: ViteFile[] = files
+    .filter((f) => readsVite(f.path) && shouldScan(f.path) && !TEST_PATH.test(f.path) && !EXAMPLE_PATH.test(f.path) && !EXAMPLE_FILE.test(f.path) && /vite|--host/i.test(f.path + f.content) && !f.content.includes("\u0000"))
+    .map((f) => {
+      const lines = f.content.split(/\r?\n/);
+      return { path: f.path, code: /\.json$/i.test(f.path) ? lines : prepareLines(f.path, lines.map((text, i) => ({ no: i + 1, text }))).codeLines };
+    });
+  for (const v of viteFiles.length ? findOpenVite(viteFiles, files.filter((f) => readsLock(f.path))) : []) {
+    const f = files.find((x) => x.path === v.path)!;
+    if (f.onlyLines && !f.onlyLines.has(v.index + 1)) continue;
+    findings.push({
+      kind: "config", ruleId: "vite-open", title: viteTitle(v), algorithm: VITE_FINDING, primitive: "setting", risk: "exposed", severity: "high",
+      file: v.path, line: v.index + 1, snippet: trimSnippet(f.content.split(/\r?\n/)[v.index]), fix: viteFix(v),
+    });
+  }
+  // Livewire locked at a release that lets a stranger run code. Paged lists in the project's own code are what it needs.
+  for (const f of files) {
+    if (!readsComposerLock(f.path) || SKIP_PATH.test(f.path)) continue;
+    filesScanned++;
+    const got = livewireInLock(f.path, f.content);
+    if (!got || !livewireLacksFix(got[1]) || (f.onlyLines && !f.onlyLines.has(got[0] + 1))) continue;
+    const dir = f.path.slice(0, f.path.lastIndexOf("/") + 1);
+    const paged = files.some((x) => x.path.startsWith(dir) && usesPaging(x.path, x.content));
+    findings.push({
+      kind: "config", ruleId: "livewire-old", title: livewireTitle(got[1]), algorithm: LIVEWIRE_FINDING, primitive: "setting", risk: "exposed", severity: paged ? "critical" : "high",
+      file: f.path, line: got[0] + 1, snippet: trimSnippet(f.content.split(/\r?\n/)[got[0]]), fix: livewireFix(paged),
+    });
+  }
+  // ByteDance's UI-TARS tool servers for AI programs, started so other computers can reach them.
+  for (const f of files) {
+    if (!readsUitars(f.path, f.content) || !shouldScan(f.path) || readsLock(f.path) || TEST_PATH.test(f.path) || EXAMPLE_PATH.test(f.path) || EXAMPLE_FILE.test(f.path) || f.content.includes("\u0000")) continue;
+    const lines = f.content.split(/\r?\n/);
+    const code = /\.json$/i.test(f.path) ? lines : prepareLines(f.path, lines.map((text, i) => ({ no: i + 1, text }))).codeLines;
+    for (const h of findUitars(f.path, code)) {
+      if (f.onlyLines && !f.onlyLines.has(h.index + 1)) continue;
+      findings.push({ kind: "config", ruleId: h.severity === "medium" ? "ai-tool-server-kept" : "ai-tool-server-open", title: h.title, algorithm: h.name, primitive: "setting", risk: "exposed", severity: h.severity, file: f.path, line: h.index + 1, snippet: trimSnippet(lines[h.index]), fix: h.fix });
     }
   }
   // One use counts once: a value already reported where it is set, or at the call that passes it, isn't reported again.

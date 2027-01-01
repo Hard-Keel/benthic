@@ -28,11 +28,20 @@ const V = (provides: string): Known => ({ provides, risk: "quantum-vulnerable" }
 const S = (provides: string): Known => ({ provides, risk: "quantum-safe" });
 const M = (provides: string): Known => ({ provides, risk: "mixed" });
 const C = (provides: string): Known => ({ provides, risk: "check" });
+/**
+ * liboqs and its wrappers carry NIST's standards beside experimental methods, SQIsign among them in
+ * newer releases, and Open Quantum Safe calls it a research library. So the name alone doesn't say
+ * the encryption in use holds up: which method the code picks does.
+ */
+export const LIBOQS_PROVIDES = "ML-KEM, ML-DSA and SLH-DSA beside experimental post-quantum methods; check which one is used";
+const OQS = C(LIBOQS_PROVIDES);
+const SIDH = C("SIDH and SIKE, broken in 2022 with one ordinary computer; replace with ML-KEM");
 
 // Names are matched lower case. "mixed" means it offers both quantum-breakable methods and ones that hold up
 // (AES, hashes, or post-quantum); which one is used is in the code. "check" means it depends on how it is set up.
 const KNOWN: Record<Exclude<Library["ecosystem"], "deb" | "apk" | "generic">, Record<string, Known>> = {
   npm: {
+    sidh: SIDH,
     "node-forge": V("RSA, ECDSA, X.509"),
     "node-rsa": V("RSA"),
     jsrsasign: V("RSA, ECDSA, X.509"),
@@ -62,7 +71,7 @@ const KNOWN: Record<Exclude<Library["ecosystem"], "deb" | "apk" | "generic">, Re
     "@noble/post-quantum": S("ML-KEM, ML-DSA, SLH-DSA"),
     mlkem: S("ML-KEM"),
     "crystals-kyber": S("Kyber (pre-standard ML-KEM)"),
-    "@openquantumsafe/liboqs": S("liboqs post-quantum algorithms"),
+    "@openquantumsafe/liboqs": OQS,
     "crypto-js": C("AES, SHA, MD5, HMAC"),
   },
   pypi: {
@@ -85,14 +94,15 @@ const KNOWN: Record<Exclude<Library["ecosystem"], "deb" | "apk" | "generic">, Re
     "eth-keys": V("secp256k1 ECDSA (Ethereum)"),
     web3: V("secp256k1 ECDSA (Ethereum)"),
     fido2: V("ECDSA, RSA (WebAuthn)"),
-    "liboqs-python": S("liboqs post-quantum algorithms"),
-    oqs: S("liboqs post-quantum algorithms"),
+    "liboqs-python": OQS,
+    oqs: OQS,
     pqcrypto: S("post-quantum KEMs and signatures"),
     "kyber-py": S("ML-KEM"),
     "dilithium-py": S("ML-DSA"),
     tink: M("AES, ECDSA, Ed25519 and more"),
   },
   golang: {
+    "github.com/cloudflare/sidh": SIDH,
     "github.com/golang-jwt/jwt": V("RS256, ES256 and other JWT signatures"),
     "github.com/golang-jwt/jwt/v4": V("RS256, ES256 and other JWT signatures"),
     "github.com/golang-jwt/jwt/v5": V("RS256, ES256 and other JWT signatures"),
@@ -106,7 +116,7 @@ const KNOWN: Record<Exclude<Library["ecosystem"], "deb" | "apk" | "generic">, Re
     "github.com/btcsuite/btcd/btcec/v2": V("secp256k1 ECDSA (Bitcoin)"),
     "golang.org/x/crypto": C("SSH, Ed25519, X25519, bcrypt, ChaCha20 and more"),
     "github.com/cloudflare/circl": M("ML-KEM, ML-DSA, hybrids and classical curves"),
-    "github.com/open-quantum-safe/liboqs-go": S("liboqs post-quantum algorithms"),
+    "github.com/open-quantum-safe/liboqs-go": OQS,
     "filippo.io/mlkem768": S("ML-KEM-768"),
   },
   maven: {
@@ -122,9 +132,12 @@ const KNOWN: Record<Exclude<Library["ecosystem"], "deb" | "apk" | "generic">, Re
     "org.web3j:core": V("secp256k1 ECDSA (Ethereum)"),
     "org.web3j:crypto": V("secp256k1 ECDSA (Ethereum)"),
     "com.google.crypto.tink:tink": M("AES, ECDSA, Ed25519 and more"),
-    "org.openquantumsafe:liboqs-java": S("liboqs post-quantum algorithms"),
+    "org.openquantumsafe:liboqs-java": OQS,
   },
+  // The crate named sike is an unrelated language helper, so it isn't here.
   cargo: {
+    sidh: SIDH,
+    "rust-sike": SIDH,
     rsa: V("RSA"),
     p256: V("ECDSA, ECDH on P-256"),
     p384: V("ECDSA, ECDH on P-384"),
@@ -141,7 +154,7 @@ const KNOWN: Record<Exclude<Library["ecosystem"], "deb" | "apk" | "generic">, Re
     "ml-kem": S("ML-KEM"),
     "ml-dsa": S("ML-DSA"),
     "slh-dsa": S("SLH-DSA"),
-    oqs: S("liboqs post-quantum algorithms"),
+    oqs: OQS,
     "pqcrypto": S("post-quantum KEMs and signatures"),
   },
   gem: {

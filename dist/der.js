@@ -340,20 +340,54 @@ function shortName(subject) {
 const CERT_FIX = "Plan to reissue it with an ML-DSA (FIPS 204) key once the certificate authority and the clients that check it support one.";
 /**
  * Every certificate, public key and parameter block in the given lines. Vulnerable keys become findings;
- * post-quantum and hash-based keys go to the inventory.
+ * post-quantum and hash-based keys go to the inventory. A certificate past its end date is a finding too.
  */
-export function findPem(path, lines) {
+export function findPem(path, lines, now = Date.now()) {
     const findings = [];
     const inventory = [];
-    for (const block of blocks(lines)) {
+    const all = blocks(lines);
+    // A file with this many is a list of who to trust, where old entries stay on purpose and not every one is a root.
+    const trustList = all.filter((b) => /CERTIFICATE$/.test(b.label)).length >= TRUST_LIST;
+    for (const block of all) {
         const p = parse(block);
         if (!p)
             continue;
         const r = materialFindings(path, lines[block.index].no, block.label, p);
         findings.push(...r.findings);
         inventory.push(...r.inventory);
+        const ex = trustList ? null : expiredFinding(path, lines[block.index].no, p, now);
+        if (ex)
+            findings.push(ex);
     }
     return { findings, inventory };
+}
+/** From how many certificates a file is a list of trusted ones. A chain a server sends holds two to four. */
+const TRUST_LIST = 9;
+/**
+ * A certificate in code or config that is past its end date: clients refuse it, or someone turned the check off
+ * to keep it working. Roots (self-signed) are left out: bundles of trusted roots carry retired ones on purpose.
+ */
+export function expiredFinding(path, line, p, now = Date.now()) {
+    const m = p.material;
+    if (m.type !== "certificate" || !m.notAfter || m.subject === m.issuer)
+        return null;
+    const end = Date.parse(m.notAfter);
+    if (!Number.isFinite(end) || end >= now)
+        return null;
+    return {
+        kind: "crypto",
+        ruleId: "pem-certificate-expired",
+        title: `Certificate (${shortName(m.subject)}) expired on ${m.notAfter.slice(0, 10)}`,
+        algorithm: "Expired certificate",
+        primitive: "protocol",
+        risk: "weak-now",
+        severity: "medium",
+        file: path,
+        line,
+        snippet: `-----BEGIN CERTIFICATE----- ${m.subject ?? ""}, valid until ${m.notAfter.slice(0, 10)}`.slice(0, 160),
+        fix: "Renew it, or remove it if nothing uses it. If something still works with it, check that it isn't skipping certificate checks to do so.",
+        material: m,
+    };
 }
 /** Findings and inventory for one parsed certificate, request, key or parameter block. */
 export function materialFindings(path, line, label, p) {

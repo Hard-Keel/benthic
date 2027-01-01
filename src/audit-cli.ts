@@ -80,7 +80,7 @@ The config is ${CONFIG_FILES[0]} in this folder unless --config names another:
   benthic audit evidence --from <date> [--to <date>] [--ref <ref>] [--out <dir>]
                        An evidence pack for auditors and insurers: Hard Keel's signed list of every run
                        kept in the period, the run folders on this server it names, and how it maps to
-                       PCI DSS, ISO 27001, SOC 2, NIST IR 8547 and CNSA 2.0
+                       PCI DSS, ISO 27001, SOC 2, NIST's dates and CNSA 2.0
   benthic alerts       The Benthic inbox: what changed, new advisories that match this key's
                        servers, and monthly statements. benthic alerts --help
 

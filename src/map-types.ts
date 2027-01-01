@@ -2,15 +2,16 @@
 // Copyright 2026 Hard Keel (https://hardkeel.com)
 // Types for the encryption map: one picture of encryption across code, websites and machines.
 
+import { DATES_SENTENCE } from "./deadlines.ts";
 import type { AreaName, ErrorKind } from "./share.ts";
-import type { Primitive, Risk, Severity } from "./types.ts";
+import type { Primitive, Risk, Severity, SignaturePart } from "./types.ts";
 
 /**
  * What breaks first.
  * 1 broken now: fix now.
  * 2 recorded now, read later: internet-facing key exchange, captured today and decrypted once quantum computers arrive.
- * 3 long-lived signatures: certificate authorities and other keys that must stay trusted for years. Plan by 2030.
- * 4 everything else that uses RSA or elliptic curves. Move by 2035.
+ * 3 long-lived signatures: certificate authorities and other keys that must stay trusted for years. Plan now.
+ * 4 everything else that uses RSA or elliptic curves. Move by NIST's dates (deadlines.ts).
  */
 export type Tier = 1 | 2 | 3 | 4;
 
@@ -24,8 +25,8 @@ export const TIER_TITLES: Record<Tier, string> = {
 export const TIER_NOTES: Record<Tier, string> = {
   1: "Weak today, without any quantum computer. Fix these first.",
   2: "Internet-facing key exchange with no quantum-safe option. Traffic recorded today can be decrypted once quantum computers arrive.",
-  3: "Signatures that must stay trusted for years. NIST deprecates these methods after 2030.",
-  4: "Uses RSA or elliptic-curve encryption. NIST disallows these after 2035.",
+  3: `Signatures that must stay trusted for years. ${DATES_SENTENCE}`,
+  4: `Uses RSA or elliptic-curve encryption. ${DATES_SENTENCE}`,
 };
 
 /**
@@ -51,6 +52,9 @@ export interface MapFinding {
   internetFacing: boolean;
   longLived?: boolean;
   keySize?: number;
+  curve?: string;
+  part?: SignaturePart; // code findings: what the line does with a signature
+  paired?: boolean; // code findings: one half of a pair with a post-quantum method in the same file
   tier?: Tier;
   rating?: Rating;
 }

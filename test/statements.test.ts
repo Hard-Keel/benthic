@@ -114,7 +114,7 @@ test("the evidence pack holds the signed list, this server's run folders it name
   assert.ok(saved.folder.endsWith("evidence-2027-01-01-to-2027-02-28"));
   assert.ok(existsSync(join(saved.folder, "runs", run.dir.split(/[\\/]/).pop()!, MANIFEST_FILE)));
   const readme = readFileSync(join(saved.folder, "README.md"), "utf8");
-  for (const want of ["PCI DSS 12.3.3", "PCI DSS 4.2.1.1", "A.8.24", "CC6.1 and CC6.7", "NIST IR 8547", "CNSA 2.0", "Payments servers (a1b2c3)", "since 2027-01-02", "1 urgent item"]) assert.ok(readme.includes(want), want);
+  for (const want of ["PCI DSS 12.3.3", "PCI DSS 4.2.1.1", "A.8.24", "CC6.1 and CC6.7", "NIST transition timelines", "CNSA 2.0", "Payments servers (a1b2c3)", "since 2027-01-02", "1 urgent item"]) assert.ok(readme.includes(want), want);
   assert.ok(!/\bcrypto\b/i.test(readme));
   assert.equal(checkFile(join(saved.folder, "evidence.json"), s.keys).ok, true);
 });

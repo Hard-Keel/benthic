@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer as tlsServer } from "node:tls";
 import { ActivityLog } from "../src/map-activity.ts";
-import { opensshVersion, opensslPolicyFindings, parseSchannel, parseSshd, parseWindowsCerts, runHost, sshPublicKey, type HostIO } from "../src/map-host.ts";
+import { opensshVersion, opensslPolicyFindings, parseSchannel, parseSshd, parseWindowsCerts, realIO, runHost, sshPublicKey, type HostIO } from "../src/map-host.ts";
 import { rank, ratingOf, tierOf } from "../src/map-rank.ts";
 import { buildMapReport, mapHtml, mapText } from "../src/map-report.ts";
 import { buildMapSarif } from "../src/map-sarif.ts";
@@ -322,6 +322,21 @@ test("host: a recent OpenSSH with default settings gets credit for hybrid key ex
   const res = runHost(new ActivityLog(), fakeIO({ "/etc/ssh/sshd_config": "PermitRootLogin no\n" }, "linux", { ssh: "OpenSSH_9.9p1" }));
   assert.equal(res.strengths.length, 1);
   assert.ok(!res.findings.some((f) => f.ruleId === "ssh-kex"));
+});
+
+test("host: an SSH program that leaves the hybrid out gets no credit for its version number", () => {
+  const io = (kex: string): HostIO => ({ ...fakeIO({ "/etc/ssh/sshd_config": "PermitRootLogin no\n" }), run: (cmd, args) => (cmd !== "ssh" ? null : args[0] === "-V" ? "OpenSSH_for_Windows_9.5p1, LibreSSL 3.8.2" : kex) });
+  const without = runHost(new ActivityLog(), io("diffie-hellman-group14-sha256\ncurve25519-sha256\n"));
+  assert.equal(without.strengths.length, 0);
+  assert.ok(without.findings.some((f) => f.ruleId === "ssh-kex"));
+  const has = runHost(new ActivityLog(), io("curve25519-sha256\nsntrup761x25519-sha512@openssh.com\n"));
+  assert.equal(has.strengths.length, 1);
+});
+
+test("host: an answer printed to stderr by a program that ends well is still read", () => {
+  assert.equal(opensshVersion(realIO.run(process.execPath, ["-e", "console.error('OpenSSH_9.9p1, OpenSSL 3.5.0')"])), 9.9);
+  assert.equal(realIO.run(process.execPath, ["-e", "console.error('a warning');console.log('{}')"])!.trim(), "{}");
+  assert.equal(realIO.run("no-such-program-here", []), null);
 });
 
 // ---------- the whole map ----------

@@ -59,6 +59,8 @@ export function fileConstants(path, code) {
         out.set(name, { value, line: i + 1, name });
     });
     // Any other assignment to the same name also makes it ambiguous: X = something_else().
+    if (!out.size)
+        return out;
     const reassigned = new RegExp(`(?:^|[^\\w$.])(${NAME})\\s*(?:[-+*/|&]?=)(?!=)`, "g");
     for (const text of code)
         for (const m of text.matchAll(reassigned))

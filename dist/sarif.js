@@ -2,6 +2,7 @@
 // Copyright 2026 Hard Keel (https://hardkeel.com)
 // SARIF 2.1.0 output, so GitHub code scanning (and other tools) can show findings.
 import { violationLabel } from "./policy.js";
+import { lastYearSentence } from "./deadlines.js";
 import { shortLabel } from "./report.js";
 import { HELP_URI, fingerprints, securitySeverity, worstOf } from "./sarif-common.js";
 const LEVEL = {
@@ -25,7 +26,7 @@ function tags(f) {
 }
 function whenText(f) {
     if (f.risk === "quantum-vulnerable")
-        return "Safe today, but a large quantum computer will be able to break it. NIST plans to phase it out between 2030 and 2035.";
+        return `A large quantum computer will be able to break it. ${lastYearSentence(f)}`;
     if (f.risk === "secret")
         return "Anyone who can read the repository can use it.";
     return "Fix this now. It doesn't take a quantum computer to break.";

@@ -20,7 +20,7 @@ export interface MapReport {
   version: string;
   createdAt: string;
   areas: { area: string; checked: number; skipped: { target: string; reason: string }[]; errors: { target: string; kind: string; message: string }[] }[];
-  /** The same readiness score and grade as a repository scan (method v1), over every area checked. */
+  /** The same readiness score and grade as a repository scan (method v2), over every area checked. */
   score: ReadinessScore;
   counts: Record<Tier, number>;
   /** The same findings counted by rating: high, medium, low. */

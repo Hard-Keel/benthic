@@ -19,7 +19,7 @@ Scans the current folder and prints what to fix now and what to plan for:
 ```
 Hard Keel Benthic · 4 files scanned
 
-Quantum readiness: C (75/100, Hard Keel method v1). Pulled down most by RSA-1024 key in 1 place and ECB mode in 1 place, plus 1 smaller problem. Weak encryption or exposed settings hold the grade at C or lower until they are fixed.
+Quantum readiness: C (75/100, Hard Keel method v2). Pulled down most by RSA-1024 key in 1 place and ECB mode in 1 place, plus 1 smaller problem. Weak encryption or exposed settings hold the grade at C or lower until they are fixed.
 
 Found 2 uses of weak encryption and 1 use of encryption quantum computers will break.
 
@@ -29,8 +29,8 @@ Fix now
   payments.py:10  ECB mode
     Switch to AES-256-GCM.
 
-Plan for later
-  Safe today, but quantum computers will be able to break these. NIST plans to phase them out between 2030 and 2035.
+Plan the move
+  Quantum computers will be able to break these. NIST ends P-256, Ed25519 and other curves under 384 bits after 2027, and plans to end RSA, Diffie-Hellman and the larger curves after 2032.
   auth.ts:6  ECDH key exchange
     Move key exchange to ML-KEM (FIPS 203), or hybrid X25519 + ML-KEM-768 for TLS.
 ```
@@ -50,7 +50,7 @@ Plan for later
 | `--baseline <file>` | Compare with an earlier run (a CBOM from `--cbom`, or `--format json` output) and show what went up or down. With `--fail-on increase`, exit with 1 if anything quantum-breakable went up |
 | `--ignore-file <file>` | Use this ignore file instead of the one in the scanned folder |
 | `--no-repo-config` | Don't read `.benthic-ignore` or `.benthic.yml` from the scanned folder. Use it for changes from people you don't know, so a change can't hide its own findings |
-| `--quiet` | Leave out the closing line about installing on GitHub |
+| `--quiet` | Leave out the closing line about the Benthic app |
 | `--offline` | Send nothing to Hard Keel |
 
 ## Quantum readiness score
@@ -58,26 +58,44 @@ Plan for later
 Every scan ends with a grade from A+ to F and a score out of 100. The method is open and versioned: [how the score works](https://hardkeel.com/learn/quantum-readiness-score/).
 
 - **A+:** nothing to fix, and post-quantum encryption (ML-KEM, ML-DSA, SLH-DSA) is already in use.
-- **A:** nothing to fix now, or only signatures left to move before 2035.
-- **B:** key exchange that quantum computers will break, due to move by 2030.
-- **C or lower:** weak encryption or exposed settings to fix now. A leaked key or password holds the grade at D or lower.
+- **A:** nothing to fix now. At most, what's left is RSA or P-384 signatures, due by the end of 2032, or code that only checks signatures.
+- **B:** signing with P-256, Ed25519 or another curve under 384 bits, which NIST ends for new signatures after 2027, or key exchange with RSA, Diffie-Hellman or a larger curve.
+- **C:** weak encryption or exposed settings to fix now, or key exchange on X25519 or P-256 with no post-quantum half. What is recorded today can be opened later.
+- **D:** a leaked key or password, or a hole that hands over the machine.
+- **F:** a program a stranger planted, or many serious problems.
 
 Put the grade on your README with `--badge quantum-readiness.svg`.
 
 ## What it looks for
 
 - **Encryption quantum computers will break:** RSA, elliptic-curve (ECDSA, ECDH, Ed25519, X25519) and Diffie-Hellman.
-- **Weak encryption:** MD5, SHA-1, DES, 3DES, RC4, ECB mode, DSA, RSA under 2048 bits, TLS 1.0 and 1.1. Old TLS versions are found where code sets them too: Python's `ssl` module, Node's TLS options, Go's `tls.Config` and Java.
+- **Weak encryption:** MD5, SHA-1, DES, 3DES, RC4, ECB mode, DSA, RSA under 2048 bits, Diffie-Hellman groups 22 to 24, SIKE and SIDH, TLS 1.0 and 1.1. Old TLS versions are found where code sets them too: Python's `ssl` module, Node's TLS options, Go's `tls.Config` and Java.
 - **MD5 and SHA-1, every use:** one that protects a password, token, signature or session is a problem to fix. A checksum or cache key is listed in the inventory as a checksum. One with nothing nearby to say what it is for is listed under "Worth a look". Only the first kind changes the grade.
 - **Exposed infrastructure settings:** storage or databases open to the public, admin and database ports open to the whole internet, encryption at rest turned off, unencrypted traffic allowed, and certificate checks turned off, in config and in application code (`InsecureSkipVerify`, `rejectUnauthorized: false`, `verify=False`).
+- **Files planted for AI coding assistants:** worms now hide a start-up command in the settings that Claude Code, Gemini CLI, Cursor and VS Code read when a folder is opened. Benthic finds the files reported from the AI Hulud and Shai-Hulud campaigns, start-up commands that run a script hidden in a settings folder or fetch a program and run it, and invisible text in files assistants read as instructions. An ordinary start-up command isn't reported.
+- **Poisoned AI packages:** 20 attacks in which a release of an AI package carried a program that steals keys or worse, LiteLLM, PyMilvus, AdalFlow, Microsoft's Agent Framework and Mastra among them. Benthic looks for those exact releases in npm, yarn, pnpm, bun, uv, Poetry, PDM and Pipenv lock files, in requirements and install commands, in the settings that start AI tool servers, and in container image tags. A range such as `^1.42.0` isn't judged, because it depends on the day it was installed.
+- **Old Vite open to the network:** a project that starts Vite's development server so other computers can reach it (`--host`, or `server.host` in its configuration), at a release without the fix of November 9, 2026 (CVE-2026-140097). The release comes from npm, yarn, pnpm or bun lock files, or from `package.json` where it leaves no doubt. An old Vite that answers only its own computer isn't reported.
 - **Leaked keys and passwords:** private keys, cloud and API tokens, database passwords in URLs and in `key=value` connection strings, and passwords in `.env` files, settings files, compose files and code. Stand-ins such as `changeme` are left out. Every value is masked in all output.
+- **Old Keycloak versions:** settings that set a Keycloak release without the fix of December 15, 2026 (CVE-2026-127227), rated higher when the project also sets up sign-in through an outside provider. Tags like `latest` and Red Hat's own image tags aren't judged.
+- **Old WP Rocket copies:** a WordPress site's files that hold the WP Rocket plugin at 3.15 up to 3.24.1, without the fix of November 19, 2026 (CVE-2026-125812).
+- **Old Adminer, PaperCut and Samba:** copies of Adminer before 6.3.4 under any name, setup files that install PaperCut NG or MF before 26.0.8 or 25.0.15, Samba before the fix for CVE-2026-126983, and settings that sign file sharing with AES-GMAC.
+- **WordPress break-ins:** old copies of eight plugins attackers use to plant files (Ninja Forms File Uploads, Forminator, Elementor Pro and others), WordPress itself before the fix of September 22, 2026 (CVE-2026-87902), program files in the uploads folder, and an `.htaccess` file that lets that folder run them.
+- **Old Movable Type copies:** a site's files that hold Movable Type before 9.3.3, 9.0.13 or 8.8.9, or its setup page `mt-wizard.cgi`, which should be deleted once a site is set up.
+- **AI tool servers open to the network:** the `@agent-infra/mcp-server-commands`, `-filesystem` and `-browser` packages from ByteDance's UI-TARS project, started with `--port` and without `--host 127.0.0.1` (CVE-2026-81735), in scripts, container files, code and AI tool settings. A `package.json` that installs one, or `mcp-http-server`, gets a milder finding, because npm has no fixed version. Your own code that starts `mcp-http-server` isn't read for the address it uses.
+- **Old GLPI and its GenericObject add-on:** copies of the add-on before 2.14.16 and of GLPI before 9.5.2, and setup files that name them (CVE-2026-52728, CVE-2020-15175).
+- **Old Livewire:** a Laravel project whose `composer.lock` holds Livewire 4.3.2 to 4.4.13, which lets a visitor run code on the server (GHSA-cj62-77f8-5j8p). Rated critical when the project has paged lists of its own.
+- **Old mailcow and SOGo:** a mailcow compose file from before release 2026-12b of December 28, 2026, unless its `mailcow.conf` turns the webmail off, and setup files that install SOGo before 5.12.13 (CVE-2026-160954).
+- **anacron with a back door:** Debian-family packages from 2.3-46 to 2.3-53 (CVE-2026-159651), installed in a container image or on the machine `map` runs on, or pinned in setup files.
 - **Weak TLS in config:** old TLS versions and weak cipher suites in nginx, Apache, HAProxy, load balancer and CDN settings.
 - **Keys and certificates in files:** PEM certificates, certificate requests and public keys, read for their real algorithm, curve and size (including ones pasted into JSON or code strings and JWKS `x5c` entries). JSON Web Keys, JOSE algorithm settings, and Ethereum signatures (EIP-712, EIP-2612 permit, EIP-3009, `ecrecover`) on secp256k1. TLS key exchange group settings without ML-KEM in nginx, Apache, HAProxy, Caddy, OpenSSL, Envoy, Traefik and Java, and AWS load balancer policies that aren't post-quantum.
 - **Encryption libraries you depend on:** package.json, requirements.txt, pyproject.toml, go.mod, pom.xml, build.gradle, Cargo.toml, Gemfile, composer.json and .csproj are read for JWT, JOSE, TLS, SSH, wallet and post-quantum libraries, with what each one offers. Only runtime dependencies count. They're listed in the inventory and the CBOM (with package URLs) and never change the grade.
 - **Wallet addresses:** Ethereum account addresses in code and settings are listed to check, since an account someone holds a key for is controlled by secp256k1.
 - **Hash-based signature parameters:** LMS and XMSS parameter sets that SP 800-208 doesn't approve, or that use SHA-256 where a SHAKE256 set gives more margin, are listed as worth a look. They never change the grade.
+- **SIKE and SIDH:** a post-quantum method that was broken in 2022, reported as weak today and never counted as post-quantum. Paired with a classical curve, it is reported as open to quantum computers, since only the curve still protects it. In C, C++, Rust, C# and Swift it is listed as worth a look. Found by its parameter sets (SIKEp434 and the like), the calls of the Java, Go and JavaScript libraries, and the packages that carry it. The bare word is left alone, and so is CSIDH, a different method.
+- **SQIsign and MIKE:** two post-quantum methods that are not standards, listed as worth a look with the standard to use instead. They never change the grade.
 - **Lattice parameter sets and agility:** ML-KEM-512 and ML-DSA-44 (Kyber512 and Dilithium2), the smallest sets, are listed as worth a look with the larger set to move to. The summary and the CBOM also say how much of the post-quantum encryption found rests on lattice math alone, and suggest a hybrid key exchange or a hash-based signature where none is in use. ML-KEM and ML-DSA stay the recommended standards. None of this changes the grade or fails a build.
-- **Leaked keys and passwords:** private keys, cloud and API tokens, passwords in connection strings, Terraform, CloudFormation, Dockerfiles and Kubernetes Secrets. They are masked in all output: only a public prefix like `AKIA` or `ghp_` is shown, never any part of the key itself, and a key is removed from every line printed, including lines reported for something else.
+- **Leaked keys and passwords:** private keys, cloud and API tokens, passwords in connection strings, Terraform, CloudFormation, Dockerfiles and Kubernetes Secrets. They are masked in all output: only a public prefix like `AKIA` or `ghp_` is shown, never any part of the key itself, and a key is removed from every line printed, including lines reported for something else. ASP.NET machine keys in `web.config` count as leaked keys.
+- **Planted pages:** a script page (ASP.NET, classic ASP, PHP or JSP) that hands a visitor's request straight to the part of the language that runs code or starts programs, which is what an attacker leaves on a web server to come back through. On a server, list the web folder as a job in [`benthic.watch.yml`](#scheduled-audits-and-watch) and a new one is reported when it appears.
 
 A comment after code on the same line is left out, so `# was RS256` doesn't count as RSA and `# TODO: ML-KEM` doesn't count as post-quantum work.
 
@@ -144,19 +162,23 @@ Checks more than code, one area at a time, and asks before each one. For every a
 
   Just want to know whether a site offers quantum-safe TLS? `benthic tls example.com api.example.com:8443` makes two ordinary handshakes with each host you name (up to 20) and reports whether hybrid ML-KEM key exchange was agreed, plus the certificate's key. For SSH, name `ssh://git.example.com`: it reads the key exchange and host key methods the server announces before any login, and sends nothing but a client banner. Add `--require-pq` to exit with 1 if any host doesn't offer it, or `--cbom <file>` for the result as a CBOM. It contacts only the hosts you list and sends nothing to Hard Keel.
 
+  Both `benthic map` and `benthic tls` read every certificate a site sends and name any authority in the chain whose own key is ECDSA P-256. Chrome, Edge, Firefox and Apple's devices stop trusting those on March 15, 2027, and a site under one gets a full-page warning from that day. A P-256 key on the site's own certificate isn't the trigger, and neither is a private authority you run yourself.
+
   `--profile cnsa2` also checks each host against NSA's CNSA 2.0 suite, as NSA's December 2026 advisory asks: TLS 1.3, ML-KEM-1024 key exchange (the SecP384r1MLKEM1024 hybrid), the AES-256 suite, and a certificate key CNSA accepts (RSA-3072 or larger, or P-384, until ML-DSA-87 certificates are available). On TLS 1.3 servers it makes two more handshakes for this. X25519MLKEM768 still counts as post-quantum; it just isn't CNSA 2.0. For SSH it looks for `mlkem1024nistp384-sha384`. It doesn't change any finding.
 
   Not sure which hostnames you have? `benthic hosts example.com` lists the names under your domain from public certificate logs (crt.sh), including old APIs and staging sites people forget. It reads the public log only and contacts none of the hosts; paste the list into `map` to check them. Add `--all` for names seen only on certificates that expired in the last year, or `--json`.
 
   For each proved website that answers, `map` also reads its sign-in setup, if it has one, and reports how its tokens are signed: the OpenID Connect discovery document at `/.well-known/openid-configuration` and its signing keys, or SAML metadata if you list the metadata URL (for example `https://adfs.example.com/FederationMetadata/2007-06/FederationMetadata.xml`). RSA and ECDSA signatures are quantum-breakable, and SAML signing certificates tend to live for years, so they rank high. Unsigned tokens (`none`), RSA keys under 2048 bits and SHA-1 signatures are flagged as broken now. Keys hosted on a domain you haven't proved are not fetched.
 
-- **Network and connected equipment:** routers, switches, printers, cameras, storage boxes and smart devices on your own network. For each address it checks whether about 30 common ports answer, reads the title of any web page they serve and the certificate on secure admin pages, and reads the router's list of automatic port forwards (UPnP) if it publishes one. It flags Telnet and plain FTP, open remote desktop, VNC and remote support tools, devices still on their setup page, admin pages without encryption or with the factory certificate, open print ports, camera and recorder ports, unencrypted MQTT, open databases and Docker, and router forwards from the internet. It never logs in, tries a password, sends commands to equipment or changes a setting. Only private address ranges this computer is on (or other segments of your own network that you confirm), at most 1,024 addresses, one connection at a time per device. List fragile equipment, like older industrial or medical controllers, under `exclude` and it's never touched:
+- **Network and connected equipment:** routers, switches, printers, cameras, storage boxes and smart devices on your own network. For each address it checks whether about 30 common ports answer, reads the title and first words of any web page they serve and the certificate on secure admin pages, and reads the router's list of automatic port forwards (UPnP) if it publishes one. It flags Telnet and plain FTP, open remote desktop, VNC and remote support tools, devices still on their setup page, admin pages without encryption or with the factory certificate, open print ports, camera and recorder ports, unencrypted MQTT, open databases and Docker, AI servers that answer with no sign-in (Ollama, LM Studio, ComfyUI and MLflow), and router forwards from the internet. It never logs in, tries a password, sends commands to equipment or changes a setting. Only private address ranges this computer is on (or other segments of your own network that you confirm), at most 1,024 addresses, one connection at a time per device. List fragile equipment, like older industrial or medical controllers, under `exclude` and it's never touched:
 
   ```json
   "network": { "ranges": ["192.168.1.0/24"], "routed": ["192.168.20.0/24"], "exclude": ["192.168.1.250"] }
   ```
 
-- **This machine:** SSH server settings and host keys, OpenSSL settings, certificates on disk, and on Windows the TLS settings and machine certificate store. Read only. It changes nothing and never reads private key files.
+- **This machine:** SSH server settings and host keys, OpenSSL settings, certificates on disk, on Debian-family Linux whether the installed anacron package carried a back door, and on Windows the TLS settings and machine certificate store. Read only. It changes nothing and never reads private key files.
+
+  On a machine that runs a web server, it also looks for what attackers have used and left behind in the break-ins under way since December 9, 2026. On Windows with IIS: whether Microsoft's December 2026 fixes for the .NET Framework (CVE-2026-142748) and IIS (CVE-2026-105519) are installed and the server has restarted, whether it runs a version of Windows Server that gets no fix, scheduled tasks named in published reports of these break-ins, and web folders Microsoft Defender is told to skip. In the web folders of IIS, nginx and Apache: script pages that run whatever a visitor sends them, script pages that look out of place, and database backups, known by how the file begins and not by its name. In `web.config`: machine keys written into the settings, and made-up file endings set to run as ASP.NET pages. Run it as administrator on Windows so it can read which folders IIS serves; without that it says what it couldn't look at. A clean result means none of these signs were found, not that nobody has been in.
 
 Two more parts of the report aren't scans:
 

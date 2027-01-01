@@ -236,7 +236,7 @@ export async function runMap(o) {
                 const { kept, ignored: ig } = applyIgnore(findings, existsSync(ign) ? parseIgnore(readFileSync(ign, "utf8")) : []);
                 for (const [k, n] of Object.entries(ig))
                     ignored[k] = (ignored[k] ?? 0) + n;
-                res.findings.push(...kept.map(fromCodeFinding));
+                res.findings.push(...kept.map((f) => fromCodeFinding(f, pqc)));
                 for (const s of pqc)
                     pqcCounts[s.algorithm] = (pqcCounts[s.algorithm] ?? 0) + 1;
                 res.checked.push(`${folder} (${filesScanned} files)`);

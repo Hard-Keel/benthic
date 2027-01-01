@@ -86,6 +86,7 @@ export const PORTS = [
     { port: 515, name: "LPD printing", role: "printer" },
     { port: 554, name: "RTSP video stream", role: "camera" },
     { port: 631, name: "IPP printing", role: "printer" },
+    { port: 1234, name: "AI server port", role: "ai" },
     { port: 1883, name: "MQTT", role: "iot" },
     { port: 2375, name: "Docker API", role: "service" },
     { port: 3389, name: "Remote Desktop", role: "remote" },
@@ -101,10 +102,12 @@ export const PORTS = [
     { port: 8040, name: "ScreenConnect", role: "remote" },
     { port: 8080, name: "HTTP (alt)", role: "web" },
     { port: 8081, name: "HTTP (alt)", role: "web" },
+    { port: 8188, name: "AI server port", role: "ai" },
     { port: 8443, name: "HTTPS (alt)", role: "web-tls" },
     { port: 8888, name: "HTTP (alt)", role: "web" },
     { port: 9100, name: "Raw printing", role: "printer" },
     { port: 9200, name: "Elasticsearch", role: "service" },
+    { port: 11434, name: "AI server port", role: "ai" },
     { port: 27017, name: "MongoDB", role: "service" },
     { port: 34567, name: "DVR service", role: "camera" },
     { port: 37777, name: "DVR service", role: "camera" },
@@ -199,7 +202,7 @@ export const realNetIO = {
         if (!r)
             return null;
         const one = (v) => (Array.isArray(v) ? v[0] : v);
-        return { status: r.status, location: one(r.headers.location), server: one(r.headers.server)?.slice(0, 80), title: pageTitle(r.body) };
+        return { status: r.status, location: one(r.headers.location), server: one(r.headers.server)?.slice(0, 80), title: pageTitle(r.body), says: r.body.slice(0, 120) };
     },
     cert(host, port) {
         return new Promise((resolve) => {
@@ -330,6 +333,7 @@ export const NET_RULES = {
     dockerPort: { ruleId: "net-docker-port", algorithm: "Docker API port open", severity: "medium", title: "Something answers on the Docker API port (2375). If it's Docker, anyone who reaches it controls the machine", fix: "Check what listens on port 2375. If it's Docker, bind it to the local socket only, or require TLS with client certificates." },
     docker: { ruleId: "net-docker-api", algorithm: "Docker API open", severity: "critical", title: "The Docker API is open without encryption: anyone who reaches it controls the machine", fix: "Bind Docker to the local socket only, or require TLS with client certificates." },
     database: { ruleId: "net-database-open", algorithm: "Database open on the network", severity: "high", title: "A database answers on the network", fix: "Bind it to localhost or a private app network, and require a password and TLS." },
+    aiServer: { ruleId: "net-ai-open", algorithm: "AI server open on the network", severity: "medium", title: "An AI server answers anyone on the network, with no sign-in", fix: "Set it to answer only on its own computer (for Ollama, set OLLAMA_HOST to 127.0.0.1; for LM Studio, turn off \"Serve on Local Network\"; for ComfyUI, start it without --listen). If other people need it, put it behind a proxy that asks them to sign in." },
     upnpOn: { ruleId: "net-upnp-on", algorithm: "UPnP on the router", severity: "low", title: "The router lets any device open ports to the internet (UPnP)", fix: "Turn UPnP off on the router unless a device truly needs it." },
     upnpForward: { ruleId: "net-upnp-forward", algorithm: "Router forward from the internet", severity: "high", internetFacing: true, title: "The router forwards a port from the internet to a device", fix: "Remove forwards you don't need. If a device must be reachable from outside, use a VPN instead." },
 };
@@ -348,6 +352,16 @@ function finding(rule, target, extraTitle = "") {
         internetFacing: rule.internetFacing ?? false,
     };
 }
+/**
+ * AI servers that have no sign-in of their own, known by what their front page says. Ones that ask people to
+ * sign in, or that answer the same way with a sign-in turned on, aren't listed: the page can't tell which.
+ */
+const AI_SERVERS = [
+    { name: "Ollama", is: (p) => /^Ollama is running/.test(p.says ?? "") },
+    { name: "LM Studio", is: (p, port) => port === 1234 && /Unexpected endpoint or method/.test(p.says ?? "") },
+    { name: "ComfyUI", is: (p) => p.status === 200 && /^ComfyUI\b/.test(p.title ?? "") },
+    { name: "MLflow", is: (p) => p.status === 200 && /^MLflow$/.test(p.title ?? "") },
+];
 /** What one device's open ports and pages say, as findings. Pure, so it can be tested. */
 export function deviceFindings(d) {
     const text = d.pages.filter((p) => p.port !== 2375).map((p) => `${p.page?.title ?? ""} ${p.page?.server ?? ""} ${p.cert?.subject ?? ""}`).join(" ");
@@ -387,6 +401,11 @@ export function deviceFindings(d) {
     for (const p of [6379, 9200, 27017])
         if (has(p))
             out.push(finding(NET_RULES.database, at(p), ` (${PORTS.find((x) => x.port === p).name})`));
+    for (const pg of d.pages) {
+        const ai = pg.page && AI_SERVERS.find((s) => s.is(pg.page, pg.port));
+        if (ai)
+            out.push(finding(NET_RULES.aiServer, at(pg.port), ` (${ai.name})`));
+    }
     let setup = false;
     for (const pg of d.pages.filter((x) => x.port !== 2375)) {
         const t = `${pg.page?.title ?? ""}`;
@@ -472,7 +491,7 @@ export async function runNetwork(scope, log, o = {}) {
             await io.sleep(gap);
         }
         const pages = [];
-        for (const p of PORTS.filter((x) => open.includes(x.port) && (x.role === "web" || x.role === "web-tls"))) {
+        for (const p of PORTS.filter((x) => open.includes(x.port) && (x.role === "web" || x.role === "web-tls" || x.role === "ai"))) {
             const tls = p.role === "web-tls";
             log.record("network", `${ip}:${p.port}`, tls ? "read the page title and certificate" : "read the page title");
             const page = await io.http(ip, p.port, tls);

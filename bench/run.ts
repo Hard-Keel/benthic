@@ -24,7 +24,7 @@ export type Family = (typeof FAMILIES)[number];
 const BY_ALGORITHM: Record<string, Family> = {
   RSA: "RSA", "RSA signature": "RSA", "RSA encryption": "RSA",
   ECDSA: "ECC", EC: "ECC", Ed25519: "ECC", Ed448: "ECC", ECDH: "ECC", X25519: "ECC", X448: "ECC",
-  DH: "DH", DSA: "DSA", "TLS key exchange": "KEX", "SSH key exchange": "KEX",
+  DH: "DH", DSA: "DSA", "TLS key exchange": "KEX", "SSH key exchange": "KEX", SIKE: "KEX", "SIKE hybrid": "KEX",
   MD5: "MD5", "SHA-1": "SHA1", DES: "DES", "3DES": "DES", RC4: "RC4", "ECB mode": "ECB",
   "TLS 1.0/1.1": "TLS-VERSION", "Weak TLS ciphers": "TLS-CIPHER",
 };

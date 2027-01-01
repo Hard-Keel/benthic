@@ -15,6 +15,8 @@ export type Risk =
 
 export type Severity = "critical" | "high" | "medium" | "low";
 
+export type SignaturePart = "signs" | "checks" | "names" | "unclear";
+
 export type Primitive =
   | "key-agreement"
   | "public-key-encryption"
@@ -37,6 +39,10 @@ export interface Finding {
   file: string;
   line: number; // 1-based
   snippet: string; // trimmed source line, secrets masked
+  /** For a signature: whether the line makes signatures, only checks them, or only names a method (score.ts). Read from the line when absent. */
+  part?: SignaturePart;
+  /** Set when the same file also uses a post-quantum method for the same job, so this is one half of a pair. */
+  paired?: boolean;
   fix: string; // what to migrate to
   keySize?: number;
   /** Named elliptic curve, where the code, key or certificate says: "P-256", "secp256k1". */

@@ -27,6 +27,7 @@ import { inventoryCautions, inventoryCounts, type InventoryItem } from "./invent
 import { pqcReliance, relianceLine } from "./agility.ts";
 import type { PqcSignal } from "./pqc.ts";
 import type { Library } from "./deps.ts";
+import { LATER_NOTE } from "./deadlines.ts";
 import { checkLiveProfile, checkProfile, liveProfileText, profileText, PROFILES, type ProfileName } from "./profile.ts";
 import { applySeverity, checkPolicy, parsePolicy, POLICY_FILES, policyFailures, policyText, PolicyError, type Policy } from "./policy.ts";
 import { buildSonar } from "./sonar.ts";
@@ -47,8 +48,8 @@ import { buildMapSarif } from "./map-sarif.ts";
 import { startUpdateNotice } from "./update-notice.ts";
 import { folderKey, INDUSTRIES, loadSettings, saveSettings, settingsPath, sharingState, showNoticeIfNeeded, SIZES, type FolderState, type Industry, type SharingReason, type Settings, type Size } from "./share-config.ts";
 
-export const VERSION = "1.4.0";
-const APP_URL = "https://github.com/apps/hard-keel-quantum-scan";
+export const VERSION = "1.5.0";
+const APP_URL = "https://hardkeel.com/benthic/";
 
 const HELP = `Hard Keel Benthic ${VERSION}
 
@@ -119,7 +120,7 @@ Options:
                                AES-128, SHA-256 or ML-KEM-768 (doesn't change the grade)
   --baseline <file>            Compare with an earlier run: a CBOM from --cbom, or
                                --format json output. Shows what went up and down
-  --quiet                      Leave out the closing line about installing on GitHub
+  --quiet                      Leave out the closing line about the Benthic app
   --offline                    Send nothing to Hard Keel
   --version                    Print the version
   --help                       Print this help
@@ -246,9 +247,9 @@ function textReport(findings: Finding[], filesScanned: number, quiet: boolean, s
     };
     section("Fix now", sorted.filter((f) => f.risk !== "quantum-vulnerable"));
     section(
-      "Plan for later",
+      "Plan the move",
       sorted.filter((f) => f.risk === "quantum-vulnerable"),
-      "Safe today, but quantum computers will be able to break these. NIST plans to phase them out between 2030 and 2035.",
+      LATER_NOTE,
     );
   }
   if (inventory.length) {
@@ -273,7 +274,7 @@ function textReport(findings: Finding[], filesScanned: number, quiet: boolean, s
     for (const l of libraries.slice(0, 10)) out.push(`  ${l.file}${l.line > 0 ? `:${l.line}` : ""}  ${l.name}: ${l.provides} (${label[l.risk]})`);
     if (libraries.length > 10) out.push(`  and ${libraries.length - 10} more in the inventory (--cbom)`);
   }
-  if (!quiet) out.push("", `Check every pull request automatically: ${APP_URL}`);
+  if (!quiet) out.push("", `Check every pull request automatically with the Benthic app: ${APP_URL}`);
   return out.join("\n");
 }
 

@@ -112,7 +112,7 @@ test("cbom, conclusion and report", () => {
   assert.equal(checkConclusion(fs.filter((f) => f.algorithm !== "MD5")), "neutral");
   assert.equal(checkConclusion([]), "success");
   const plan = migrationPlan(fs);
-  assert.deepEqual(plan.map((g) => g.algorithm), ["MD5", "RSA", "ECDH"].sort((a, b) => (a === "MD5" ? -1 : b === "MD5" ? 1 : 0)));
+  assert.deepEqual(plan.map((g) => g.algorithm), ["MD5", "ECDH", "RSA"]);
   assert.match(prComment(fs), /hardkeel-quantum-scan/);
 });
 
@@ -120,7 +120,7 @@ test("comment: splits fix-now from plan-later and links the line", () => {
   const fs = scanFile("a.py", ["pw = hashlib.md5(password)", "k = ec.generate_private_key(ec.SECP256R1())"].join("\n"));
   const c = prComment(fs, { repo: "o/r", sha: "s1" });
   assert.match(c, /\*\*1 problem to fix before merging\.\*\* 1 more item to plan for\./);
-  assert.match(c, /#### Fix before merging[\s\S]*MD5 hash[\s\S]*#### Plan for later/);
+  assert.match(c, /#### Fix before merging[\s\S]*MD5 hash[\s\S]*#### Plan the move/);
   assert.match(c, /\(https:\/\/github\.com\/o\/r\/blob\/s1\/a\.py#L1\)/);
   assert.doesNotMatch(c, /\.\./);
 });

@@ -5,10 +5,11 @@
 // (AES, ChaCha20, SHA-2, SHA-3, HMAC, key derivation, and post-quantum algorithms) with key length,
 // mode and what it's used for, so the CBOM is a complete list. Nothing here changes the grade.
 
-import { langFor, type Lang } from "./rules.ts";
+import { langFor, SIKE_BROKEN, SIKE_NAME, sikeKind, type Lang } from "./rules.ts";
 import { COMMENT_LINE, stripTrailingComment } from "./comments.ts";
 import { inDetectionTable, inProse, isTranslationFile } from "./prose.ts";
 import { latticeLevelCaution } from "./agility.ts";
+import { couldMatch, runEnd } from "./prefilter.ts";
 
 export type InventoryPrimitive = "block-cipher" | "ae" | "hash" | "mac" | "kdf" | "kem" | "signature";
 /** CycloneDX 1.6 cryptoFunctions. */
@@ -161,6 +162,30 @@ function xmss(mt: string | undefined, hash: string, height: string, layers: stri
   return { ...base, risk: "quantum-safe" };
 }
 
+// ---------- Isogeny-based methods still under study (SQIsign, MIKE) ----------
+
+// Checked December 22, 2026 at NIST's round 3 page, the paper's own record and NIST's pqc-forum. Read those again before
+// changing or releasing this text: it says what was known that day.
+const SQISIGN =
+  "SQIsign is a candidate NIST is still studying, not a standard, so its parameters can change. A paper posted on December 21, 2026 claims a much cheaper quantum attack on the math it rests on. No outside expert had confirmed it a day later, and by its own figures the attack still needs a far larger quantum computer than any that exists. Use ML-DSA-65 for new work, or SLH-DSA for keys that must last.";
+const MIKE =
+  "MIKE is a 2026 research proposal, not a standard. A paper posted on December 21, 2026 claims a much cheaper quantum attack on the math it rests on, and its authors say MIKE is affected but gave no figures for it. No outside expert had confirmed it a day later. Use ML-KEM-768, ideally as a hybrid such as X25519MLKEM768.";
+
+/** SQIsign and MIKE: listed as worth a look, never credited as post-quantum and never counted in the grade. */
+function isogeny(name: string): Omit<InventoryItem, "file" | "line"> {
+  return name !== "RigorousMIKE"
+    ? { algorithm: "SQIsign", family: "SQIsign", primitive: "signature", functions: ["sign", "verify"], risk: "check", caution: SQISIGN }
+    : { algorithm: "MIKE", family: "MIKE", primitive: "kem", functions: ["keygen", "keyderive"], risk: "check", caution: MIKE };
+}
+
+/**
+ * SIKE in the languages the finding rules don't read (C, C++, Rust, C#, Swift). Listed as worth a look with the
+ * reason, so a use there isn't dropped without a trace. In Python, JavaScript, Go, Java and settings it is a finding.
+ */
+function sike(name: "SIKE" | "SIKE hybrid"): Omit<InventoryItem, "file" | "line"> {
+  const half = name === "SIKE hybrid" ? " Only the classical half of this pair still protects anything." : "";
+  return { algorithm: name, family: "SIKE", primitive: "kem", functions: ["keygen", "encapsulate", "decapsulate"], nistQuantumLevel: 0, risk: "check", caution: `${SIKE_BROKEN}${half} Replace it with ML-KEM-768, ideally as the hybrid X25519MLKEM768.` };
+}
 
 export const INVENTORY_RULES: InvRule[] = [
   // ---------- Python ----------
@@ -230,6 +255,9 @@ export const INVENTORY_RULES: InvRule[] = [
     return { algorithm: `ML-DSA-${p}`, family: "ML-DSA", primitive: "signature", functions: ["sign", "verify"], nistQuantumLevel: { "44": 2, "65": 3, "87": 5 }[p as "44"], ...latticeLevelCaution(`ML-DSA-${p}`) };
   } },
   { id: "pqc-slhdsa", langs: ["python", "js", "go", "java", "config"], pattern: /\bSLH[-_]?DSA(?:[-_](SHA2|SHAKE)[-_](128|192|256)[sf])?\b|\bSPHINCS\+/i, item: (m) => ({ algorithm: m[2] ? `SLH-DSA-${m[1].toUpperCase()}-${m[2]}` : "SLH-DSA", family: "SLH-DSA", primitive: "signature", functions: ["sign", "verify"], ...(m[2] ? { nistQuantumLevel: { 128: 1, 192: 3, 256: 5 }[Number(m[2])] } : {}) }) },
+  // MIKE on its own is too common a word to match, so only its RigorousMIKE parameter sets are.
+  { id: "pqc-isogeny", langs: ["python", "js", "go", "java", "config"], native: true, pattern: /(?<![A-Za-z0-9])((?:SQI|Sqi|sqi)[-_]?(?:SIGN|Sign|sign)|RigorousMIKE)(?![a-z])/, item: (m) => isogeny(m[1]) },
+  { id: "pqc-sike", langs: [], native: true, pattern: SIKE_NAME, item: (m) => sike(sikeKind(m)) },
   { id: "eth-address", langs: ["python", "js", "go", "java", "config"], native: true, pattern: /(?<![0-9A-Za-z])0x([0-9a-fA-F]{40})(?![0-9A-Za-z])/, item: (m, line) => ethAddress(m[1], line) },
   { id: "pqc-lms", langs: ["python", "js", "go", "java", "config"], native: true, pattern: /(?<![A-Za-z0-9])LMS[-_]?(SHA256|SHAKE(?:256)?)[-_]?[MN](32|24)[-_]?H(5|10|15|20|25)(?![0-9])/i, item: (m) => lms(m[1], m[2], m[3]) },
   { id: "pqc-lmots", langs: ["python", "js", "go", "java", "config"], native: true, pattern: /(?<![A-Za-z0-9])LM[-_]?OTS[-_]?(SHA256|SHAKE(?:256)?)[-_]?N(32|24)[-_]?W(1|2|4|8)(?![0-9])/i, item: (m) => lmots(m[1], m[2], m[3]) },
@@ -275,12 +303,16 @@ export function findInventory(path: string, content: string): InventoryItem[] {
   const lines = content.split(/\r?\n/);
   // Translation catalogs and detection tables name algorithms; they don't use them.
   if (isTranslationFile(path, lines)) return [];
+  // The rules worth trying on the lines up to runStop.
+  const texts = lines.map((l) => (l.length > 2000 || COMMENT_LINE.test(l) ? "" : stripTrailingComment(l, path)));
+  let runStop = 0;
+  let here = rules;
   for (let i = 0; i < lines.length; i++) {
-    if (lines[i].length > 2000 || COMMENT_LINE.test(lines[i])) continue;
-    if (inDetectionTable(lines, i)) continue;
-    const text = stripTrailingComment(lines[i], path);
+    if (i >= runStop) here = couldMatch(rules, texts.slice(i, (runStop = runEnd(texts, i))).join("\n"));
+    const text = texts[i];
+    if (!text || !here.length || inDetectionTable(lines, i)) continue;
     const seen = new Set<string>();
-    for (const r of rules) {
+    for (const r of here) {
       const m = text.match(r.pattern);
       if (!m) continue;
       if (inProse(text, m.index ?? 0, (m.index ?? 0) + m[0].length, path)) continue;

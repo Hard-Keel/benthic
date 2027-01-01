@@ -6,10 +6,12 @@
 import { promises as dns } from "node:dns";
 import { isIP, connect as netConnect } from "node:net";
 import { connect as tlsConnect } from "node:tls";
-import { randomBytes } from "node:crypto";
+import { randomBytes, X509Certificate } from "node:crypto";
 import { ALGORITHMS } from "./rules.js";
 import { emptyResult } from "./map-types.js";
+import { CHAIN_ALGORITHM, CHAIN_MAX, chainVerdict } from "./ca-trust.js";
 import { checkSignin, httpGet } from "./map-signin.js";
+import { sshQuantumSafeKey } from "./suites.js";
 const HOSTNAME = /^(?=.{1,253}$)(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$/;
 /** "example.com", "api.example.com:8443", "git.example.com:22", "ssh://git.example.com". IP addresses are refused. */
 /** Paths that look like a sign-in setup document. */
@@ -123,6 +125,23 @@ export function errorKind(e) {
         return "tls";
     return "other";
 }
+/** Every certificate behind the one a server sent, following each issuer until the chain ends. */
+function chainOf(sock) {
+    const out = [];
+    try {
+        const seen = new Set();
+        let c = sock.getPeerCertificate(true);
+        while (c?.raw && out.length < CHAIN_MAX && !seen.has(c.fingerprint256)) {
+            seen.add(c.fingerprint256);
+            out.push(new X509Certificate(c.raw));
+            c = c.issuerCertificate;
+        }
+    }
+    catch {
+        // A certificate that can't be read ends the chain here.
+    }
+    return out;
+}
 export function handshake(host, port, opts) {
     return new Promise((resolveP) => {
         let done = false;
@@ -136,6 +155,8 @@ export function handshake(host, port, opts) {
         let sock;
         try {
             sock = tlsConnect({ host, port, servername: isIP(host) ? undefined : host, rejectUnauthorized: false, ...opts }, () => {
+                // The chain first: Node gives an empty one once the single certificate has been taken.
+                const chain = chainOf(sock);
                 let cert;
                 try {
                     cert = sock.getPeerX509Certificate() ?? undefined;
@@ -143,6 +164,7 @@ export function handshake(host, port, opts) {
                 catch {
                     cert = undefined;
                 }
+                cert ??= chain[0];
                 const eph = sock.getEphemeralKeyInfo();
                 finish({
                     ok: true,
@@ -150,6 +172,7 @@ export function handshake(host, port, opts) {
                     cipher: sock.getCipher()?.name,
                     keyExchange: eph && "name" in eph ? eph.name : undefined,
                     cert,
+                    chain: chain.length ? chain : cert && [cert],
                     authorized: sock.authorized,
                     authError: sock.authorizationError ? String(sock.authorizationError) : undefined,
                 }, sock);
@@ -284,7 +307,7 @@ export function certFindings(cert, host, label, authorized, authError, now = Dat
         out.push({ ...base, ruleId: "web-cert-weak-signature", title: `Certificate signed with ${sig.name}`, algorithm: /MD5/.test(sig.name) ? "MD5" : "SHA-1", primitive: "hash", risk: "weak-now", severity: "high", fix: "Reissue the certificate signed with SHA-256 or stronger." });
     }
     if (key.type === "RSA" && key.bits && key.bits < 2048) {
-        out.push({ ...base, ruleId: "web-cert-small-rsa", title: `Certificate uses a ${key.bits}-bit RSA key`, algorithm: "RSA", primitive: "signature", risk: "weak-now", severity: "high", keySize: key.bits, fix: "Reissue with at least a 2048-bit RSA key, or ECDSA P-256." });
+        out.push({ ...base, ruleId: "web-cert-small-rsa", title: `Certificate uses a ${key.bits}-bit RSA key`, algorithm: "RSA", primitive: "signature", risk: "weak-now", severity: "high", keySize: key.bits, fix: "Reissue with an ECDSA P-384 key, or RSA of at least 3072 bits." });
     }
     else if (key.type === "RSA" || key.type === "ECDSA" || key.type === "Ed25519" || key.type === "Ed448") {
         const alg = key.type === "RSA" ? "RSA signature" : key.type;
@@ -440,6 +463,10 @@ export async function checkTls(t, log, res, hs = handshake, gap = GAP_MS, probe 
     if (main.cert) {
         const c = certFindings(main.cert, t.host, t.label, main.authorized, main.authError);
         res.findings.push(...c.findings);
+        // Only a certificate browsers accept today can stop being accepted; the rest are reported above.
+        const v = main.authorized && main.chain?.length ? chainVerdict(main.chain) : null;
+        if (v)
+            res.findings.push({ ...base, ruleId: "web-cert-p256-authority", title: v.title, algorithm: CHAIN_ALGORITHM, primitive: "signature", risk: v.outlives ? "exposed" : "quantum-vulnerable", severity: v.outlives ? "high" : "low", fix: v.fix });
         if (c.pqc)
             res.strengths.push({ area: "web", target: t.label, algorithm: "ML-DSA", title: "Certificate uses ML-DSA" });
     }
@@ -554,9 +581,12 @@ export function sshKexInit(host, port) {
     });
 }
 const SSH_PQC_KEX = /^(mlkem768x25519-sha256|sntrup761x25519-sha512(@openssh\.com)?|mlkem768nistp256-sha256|mlkem1024nistp384-sha384)$/;
-const SSH_WEAK_KEX = /^(diffie-hellman-group1-sha1|diffie-hellman-group14-sha1|diffie-hellman-group-exchange-sha1)$/;
+// SIKE alone was broken in 2022. Paired with a curve it is still as strong as the curve, so only the bare one is weak today.
+const SSH_WEAK_KEX = /^(diffie-hellman-group1-sha1|diffie-hellman-group14-sha1|diffie-hellman-group-exchange-sha1|sike-?p?\d{3}.*)$/;
 const SSH_WEAK_CIPHER = /(^3des|^arcfour|^blowfish|^cast128|-cbc$|^des)/;
 const SSH_WEAK_MAC = /^(hmac-md5|hmac-sha1|hmac-md5-96|hmac-sha1-96|umac-64)(-etm@openssh\.com)?$/;
+/** OpenSSH 10.6 (October 6, 2026) is the first release with a quantum-safe key type switched on. */
+export const SSH_KEY_FIX = "Keep this key for now, and plan to add a quantum-safe one beside it. OpenSSH 10.6 and later can make one with ssh-keygen -t mldsa44-ed25519. Both ends need 10.6, or other software that lists ssh-mldsa44-ed25519.";
 export function sshFindings(k, area, target, internetFacing) {
     const out = [];
     const base = { area, target, internetFacing };
@@ -566,13 +596,18 @@ export function sshFindings(k, area, target, internetFacing) {
     }
     const weak = [...k.kex.filter((x) => SSH_WEAK_KEX.test(x)), ...k.ciphers.filter((x) => SSH_WEAK_CIPHER.test(x)), ...k.macs.filter((x) => SSH_WEAK_MAC.test(x)), ...k.hostKeys.filter((x) => x === "ssh-dss" || x === "ssh-rsa")];
     if (weak.length) {
-        out.push({ ...base, ruleId: "ssh-weak", title: `SSH allows weak settings: ${[...new Set(weak)].slice(0, 4).join(", ")}`, algorithm: "SSH weak settings", primitive: "protocol", risk: "weak-now", severity: "medium", fix: "Remove SHA-1, CBC, 3DES and arcfour options from KexAlgorithms, Ciphers, MACs and HostKeyAlgorithms." });
+        out.push({ ...base, ruleId: "ssh-weak", title: `SSH allows weak settings: ${[...new Set(weak)].slice(0, 4).join(", ")}`, algorithm: "SSH weak settings", primitive: "protocol", risk: "weak-now", severity: "medium", fix: "Remove SHA-1, CBC, 3DES, arcfour and SIKE options from KexAlgorithms, Ciphers, MACs and HostKeyAlgorithms." });
     }
-    const hk = k.hostKeys.filter((x) => x !== "ssh-dss");
-    if (hk.length) {
-        out.push({ ...base, ruleId: "ssh-host-key", title: `SSH host keys use ${[...new Set(hk.map(hostKeyFamily))].join(", ")}`, algorithm: "SSH host key", primitive: "signature", risk: "quantum-vulnerable", severity: "medium", fix: "Plan to move host keys to post-quantum signatures once OpenSSH supports them; keep Ed25519 until then." });
+    const safeHostKeys = [...new Set(k.hostKeys.filter((x) => sshQuantumSafeKey(x) === "standard"))];
+    const hk = k.hostKeys.filter((x) => x !== "ssh-dss" && !sshQuantumSafeKey(x));
+    if (hk.length && safeHostKeys.length) {
+        // A client that still trusts the older key could be fooled with it, so it's named, at a lower rating.
+        out.push({ ...base, ruleId: "ssh-host-key", title: `SSH also offers older host keys: ${[...new Set(hk.map(hostKeyFamily))].join(", ")}`, algorithm: "SSH host key", primitive: "signature", risk: "quantum-vulnerable", severity: "low", fix: `This server already has a quantum-safe host key (${safeHostKeys[0]}). Keep the older ones until every client can use it, then remove them.` });
     }
-    return { findings: out, pqc };
+    else if (hk.length) {
+        out.push({ ...base, ruleId: "ssh-host-key", title: `SSH host keys use ${[...new Set(hk.map(hostKeyFamily))].join(", ")}`, algorithm: "SSH host key", primitive: "signature", risk: "quantum-vulnerable", severity: "medium", fix: SSH_KEY_FIX });
+    }
+    return { findings: out, pqc, safeHostKeys };
 }
 function hostKeyFamily(x) {
     if (x.includes("ed25519"))
@@ -595,6 +630,8 @@ export async function checkSsh(t, log, res, ssh = sshKexInit) {
     res.findings.push(...r.findings);
     if (r.pqc)
         res.strengths.push({ area: "web", target: t.label, algorithm: "Hybrid SSH key exchange", title: "SSH offers quantum-safe hybrid key exchange" });
+    if (r.safeHostKeys.length)
+        res.strengths.push({ area: "web", target: t.label, algorithm: "ML-DSA", title: `SSH offers a quantum-safe host key (${r.safeHostKeys[0]})` });
 }
 export const MAX_WEB_TARGETS = 200;
 /** Runs the website area: proves each domain, then checks only addresses under a proved domain. */
