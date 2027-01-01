@@ -59,13 +59,13 @@ test("QA-1: when DNS never answers, the address is reported as couldn't check, n
 
 const mf = (o: Partial<MapFinding>): MapFinding => ({ area: "web", target: "example.com:443", ruleId: "web-cert-quantum", title: "t", algorithm: "ECDSA", primitive: "signature", risk: "quantum-vulnerable", severity: "medium", fix: "f", internetFacing: true, ...o });
 
-test("QA-2: the map report carries the method v1 score, with credit for quantum-safe key exchange", () => {
+test("QA-2: the map report carries the method v2 score, with credit for quantum-safe key exchange", () => {
   const res = { ...emptyResult("web"), findings: [mf({})], strengths: [{ area: "web" as const, target: "example.com:443", algorithm: "Hybrid ML-KEM key exchange", title: "hybrid" }] };
   const r = buildMapReport([res], rank(res.findings), "0.2.0");
-  assert.equal(r.score.method, "1");
-  assert.equal(r.score.grade, "A");
+  assert.equal(r.score.method, "2");
+  assert.equal(r.score.grade, "B"); // the certificate is on a curve NIST ends after 2027
   assert.equal(r.score.pqc.keyExchange, true);
-  assert.match(mapText(r), /^Hard Keel Benthic · encryption map\n\nQuantum readiness: A/);
+  assert.match(mapText(r), /^Hard Keel Benthic · encryption map\n\nQuantum readiness: B/);
   assert.match(mapHtml(r, []).replace(/<[^>]+>/g, ""), /Quantum readiness \d+\/100/);
 });
 

@@ -5,6 +5,8 @@
 // load balancer policies. Turns one config line into the list of suites it actually enables, so the
 // inventory can list every suite in use, the good ones as well as the ones to fix.
 
+import { NIST_DATES } from "./deadlines.ts";
+
 export type Kx = "ECDHE" | "DHE" | "RSA" | "PSK" | "any"; // "any": TLS 1.3, where the group is negotiated separately
 export type Au = "ECDSA" | "RSA" | "DSS" | "none" | "any";
 export type Enc = "AES128-GCM" | "AES256-GCM" | "AES128-CBC" | "AES256-CBC" | "AES128-CCM" | "AES256-CCM" | "AES128-CCM8" | "AES256-CCM8" | "CHACHA20" | "CAMELLIA128" | "CAMELLIA256" | "3DES" | "RC4" | "SEED" | "IDEA" | "NULL";
@@ -381,7 +383,6 @@ export interface Verdict {
 
 const SP800_52 = "NIST SP 800-52 Rev. 2";
 const RFC8996 = "RFC 8996";
-const SP800_131 = "NIST SP 800-131A Rev. 2";
 
 /** A TLS or SSL version: "1.3", "1.2", "1.1", "1.0", "SSLv3", "SSLv2". */
 export function protocolVerdict(version: string): Verdict {
@@ -397,13 +398,13 @@ export function suiteVerdict(s: Suite): Verdict {
   if (s.enc === "NULL") return weak("No encryption at all.");
   if (s.au === "none" && s.kx !== "PSK") return weak("Anonymous: the server is never authenticated, so anyone in the middle can read the traffic.");
   if (s.enc === "RC4") return weak("RC4 is broken and prohibited in TLS.", "RFC 7465");
-  if (s.enc === "3DES") return weak("3DES has a 64-bit block (Sweet32) and is disallowed for new encryption.", SP800_131);
-  if (s.enc === "IDEA" || s.enc === "SEED") return weak(`${s.enc} is not an approved cipher and was removed from TLS 1.2 guidance.`, SP800_131);
-  if (s.mac === "MD5") return weak("Uses MD5 for integrity.", SP800_131);
+  if (s.enc === "3DES") return weak("3DES has a 64-bit block (Sweet32) and is disallowed for new encryption.", NIST_DATES);
+  if (s.enc === "IDEA" || s.enc === "SEED") return weak(`${s.enc} is not an approved cipher and was removed from TLS 1.2 guidance.`, NIST_DATES);
+  if (s.mac === "MD5") return weak("Uses MD5 for integrity.", NIST_DATES);
   if (s.min === "1.3") return { strength: "strong", quantum: "depends", why: "Approved TLS 1.3 suite. The key exchange group is set apart.", source: "NIST SP 800-52 Rev. 2; RFC 8446" };
   const q = s.kx === "PSK" ? ("depends" as const) : ("breakable" as const);
   if (s.kx === "RSA") return { strength: "legacy", quantum: "breakable", why: "Static RSA key exchange: no forward secrecy, so a stolen server key decrypts every recorded session.", source: SP800_52 };
-  if (s.enc.startsWith("CAMELLIA")) return { strength: "legacy", quantum: q, why: "Camellia is strong but not NIST-approved; assessors may ask why it's enabled.", source: SP800_131 };
+  if (s.enc.startsWith("CAMELLIA")) return { strength: "legacy", quantum: q, why: "Camellia is strong but not NIST-approved; assessors may ask why it's enabled.", source: NIST_DATES };
   if (s.mac === "SHA1") return { strength: "legacy", quantum: q, why: "CBC with SHA-1 HMAC: still acceptable in TLS 1.2, but legacy. Prefer GCM or ChaCha20.", source: SP800_52 };
   if (s.mac !== "AEAD") return { strength: "strong", quantum: q, why: "Forward secret, CBC mode with SHA-2 HMAC. Acceptable; GCM is preferred.", source: SP800_52 };
   return { strength: "strong", quantum: q, why: s.kx === "PSK" ? "Pre-shared key with authenticated encryption." : "Forward secret, authenticated encryption.", source: SP800_52 };
@@ -415,11 +416,31 @@ export type SshList = "kex" | "cipher" | "mac" | "hostkey";
 
 const SSH_SRC = "RFC 9142; RFC 8332; RFC 8758";
 
+const SSH_PQ_SRC = "OpenSSH 10.6 release notes; draft-ietf-sshm-composite-sigs; IANA SSH parameters";
+
+/**
+ * Whether an SSH key type signs with a quantum-safe method. Most such names also hold the name of the classical half
+ * ("ssh-mldsa44-ed25519"), and forging one takes both halves, so this has to be asked before looking for "ed25519".
+ *
+ * "standard": the names IANA lists, with their certificate forms. OpenSSH turned ssh-mldsa44-ed25519 on in 10.6
+ * (October 6, 2026). "trial": keys from test versions, such as OpenSSH 10.4's name ending in @openssh.com, its old
+ * XMSS keys and Open Quantum Safe's builds. OpenSSH 10.6 doesn't accept those.
+ */
+export function sshQuantumSafeKey(name: string): "standard" | "trial" | null {
+  const n = name.toLowerCase();
+  if (/^ssh-mldsa(?:44-ed25519|87-p384|-(?:44|65|87))(?:-cert(?:-v\d\d@openssh\.com)?)?$/.test(n)) return "standard";
+  return /^(?:ssh|sk-ssh)-(?:[a-z0-9]+[-_])*?(?:ml-?dsa|slh-?dsa|dilithium|falcon|sphincs|xmss)/.test(n) ? "trial" : null;
+}
+
 export function sshVerdict(list: SshList, name: string): Verdict {
   const n = name.toLowerCase();
   const weak = (why: string): Verdict => ({ strength: "weak", quantum: "breakable", why, source: SSH_SRC });
   if (list === "kex") {
     if (/^(mlkem768x25519-sha256|sntrup761x25519-sha512(@openssh\.com)?|mlkem768nistp256-sha256|mlkem1024nistp384-sha384)$/.test(n)) return { strength: "strong", quantum: "safe", why: "Hybrid post-quantum key exchange.", source: "RFC 9142; draft-ietf-sshm-mlkem-hybrid-kex" };
+    // Hybrid names carry a curve before sike; the classical half still holds against today's computers.
+    if (/(?:^|-)sike-?p?\d{3}/.test(n)) return /^(?:ecdh-|x25519|curve25519)/.test(n)
+      ? { strength: "legacy", quantum: "breakable", why: "The SIKE half was broken in 2022; only the classical half still protects the session.", source: "Castryck and Decru, 2022" }
+      : { strength: "weak", quantum: "breakable", why: "SIKE was broken in 2022 with one ordinary computer.", source: "Castryck and Decru, 2022" };
     if (/sha1$/.test(n)) return weak("SHA-1 key exchange; RFC 9142 says not to use it.");
     if (/group1-/.test(n)) return weak("1024-bit Diffie-Hellman group.");
     if (/^(ext-info|kex-strict)/.test(n)) return { strength: "strong", quantum: "depends", why: "Protocol extension marker, not a key exchange.", source: SSH_SRC };
@@ -433,6 +454,12 @@ export function sshVerdict(list: SshList, name: string): Verdict {
   if (list === "mac") {
     if (/md5|sha1|umac-64|ripemd/.test(n)) return weak(`${name} uses a short or weak hash.`);
     return { strength: "strong", quantum: "safe", why: "SHA-2 or UMAC-128 integrity.", source: SSH_SRC };
+  }
+  const safe = sshQuantumSafeKey(n);
+  if (safe === "trial") return { strength: "legacy", quantum: "safe", why: "A quantum-safe key type from a test version. OpenSSH 10.6 and later don't accept it, so make a new key.", source: SSH_PQ_SRC };
+  if (safe) {
+    const what = /-(?:ed25519|p384)/.test(n) ? `ML-DSA together with ${/p384/.test(n) ? "ECDSA P-384" : "Ed25519"}; forging it takes breaking both.` : "ML-DSA signatures, NIST's quantum-safe standard.";
+    return { strength: "strong", quantum: "safe", why: /-cert/.test(n) ? `${what} A certificate is only as safe as the key that signed it.` : what, source: SSH_PQ_SRC };
   }
   if (n === "ssh-rsa") return weak("RSA with SHA-1 signatures; RFC 8332 replaces it with rsa-sha2-256 and rsa-sha2-512.");
   if (n === "ssh-dss") return weak("DSA host keys are 1024-bit and disabled in current OpenSSH.");

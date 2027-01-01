@@ -6,9 +6,16 @@ const HASH_COMMENT = /\.(py|pyw|rb|sh|bash|zsh|ya?ml|toml|ini|conf|cfg|cnf|tf|tf
 const SLASH_COMMENT = /\.(js|mjs|cjs|jsx|ts|mts|cts|tsx|go|java|kt|kts|scala|groovy|gradle|c|h|cc|cpp|cxx|hpp|hh|cs|rs|swift|m|mm|sol|dart|zig|php|tf|hcl|jsonc|json5|proto)$/i;
 /** A line that is only a comment: //, /*, a * continuation, or # (not a shebang, Rust attribute or C preprocessor line). */
 export const COMMENT_LINE = /^\s*(?:\/\/|\/\*|\*(?:\s|\/|$)|#(?![!\[]|include|define|if|else|endif|pragma|import|undef|error))/;
+let stylePath;
+let styleHere = { hash: false, slash: false };
 /** Which comment markers a file's language uses after code on the same line. */
 export function commentStyle(path) {
-    return { hash: HASH_COMMENT.test(path) || /\.php$/i.test(path), slash: SLASH_COMMENT.test(path) };
+    // Worked out once per file, not once per line.
+    if (path !== stylePath) {
+        stylePath = path;
+        styleHere = { hash: HASH_COMMENT.test(path) || /\.php$/i.test(path), slash: SLASH_COMMENT.test(path) };
+    }
+    return styleHere;
 }
 /**
  * The line without any comment that follows code on it, and without inline block comments.

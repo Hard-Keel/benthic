@@ -5,7 +5,10 @@
 // so one locked folder can't stop the whole scan.
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { shouldScan } from "./scan.js";
+import { livewireInLock, readsComposerLock } from "./livewire.js";
+import { findPoisoned, LOCK_READ_MAX } from "./poisoned.js";
+import { readsLock, shouldScan } from "./scan.js";
+import { viteInLock } from "./vite.js";
 function reasonOf(e) {
     const code = String(e?.code ?? "");
     if (code === "EACCES" || code === "EPERM")
@@ -64,6 +67,17 @@ export function walkFolder(root) {
             else if (st.isFile() && st.size <= 1_000_000 && shouldScan(rel)) {
                 try {
                     res.files.push({ path: rel, content: decodeText(readFileSync(full)) });
+                }
+                catch (e) {
+                    res.unreadable.push({ path: rel, reason: reasonOf(e) });
+                }
+            }
+            else if (st.isFile() && st.size <= LOCK_READ_MAX && (readsLock(rel) || readsComposerLock(rel))) {
+                // A lock file is only kept when it names a poisoned release, or installs Vite or Livewire: nothing else here reads one, and they are large.
+                try {
+                    const content = decodeText(readFileSync(full));
+                    if (livewireInLock(rel, content) || (readsLock(rel) && (findPoisoned(rel, content.split(/\r?\n/)).length || viteInLock(rel, content))))
+                        res.files.push({ path: rel, content });
                 }
                 catch (e) {
                     res.unreadable.push({ path: rel, reason: reasonOf(e) });

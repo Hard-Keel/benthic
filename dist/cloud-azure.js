@@ -41,7 +41,7 @@ export function vaultCert(c, target) {
     if (/^RSA/.test(type)) {
         const bits = Number(kp.keySize ?? kp.key_size) || undefined;
         if (bits !== undefined && bits < 2048)
-            return { finding: { target, ruleId: "cloud-cert-small-rsa", title: `Certificate uses a ${bits}-bit RSA key${off}`, algorithm: "RSA", primitive: "signature", risk: "weak-now", severity: "high", keySize: bits, fix: "Reissue with at least a 2048-bit RSA key, or ECDSA P-256.", internetFacing: false } };
+            return { finding: { target, ruleId: "cloud-cert-small-rsa", title: `Certificate uses a ${bits}-bit RSA key${off}`, algorithm: "RSA", primitive: "signature", risk: "weak-now", severity: "high", keySize: bits, fix: "Reissue with an ECDSA P-384 key, or RSA of at least 3072 bits.", internetFacing: false } };
         return { finding: { target, ruleId: "cloud-cert-quantum", title: `Certificate uses${bits ? ` ${bits}-bit` : ""} RSA${off}`, algorithm: "RSA signature", primitive: "signature", risk: "quantum-vulnerable", severity: "medium", keySize: bits, fix: CERT_FIX, internetFacing: false } };
     }
     if (/^EC/.test(type)) {

@@ -40,10 +40,19 @@ export const SECRET_RULES: SecretRule[] = [
   { id: "google-api-key", name: "Google API key", pattern: /\b(AIza[0-9A-Za-z_-]{35})\b/, group: 1 },
   { id: "anthropic-key", name: "Anthropic API key", pattern: /\b(sk-ant-[A-Za-z0-9_-]{32,})\b/, group: 1 },
   { id: "openai-key", name: "OpenAI API key", pattern: /\b(sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{32,})\b/, group: 1 },
+  { id: "openrouter-key", name: "OpenRouter API key", pattern: /\b(sk-or-v1-[0-9a-f]{64})\b/, group: 1 },
+  { id: "huggingface-token", name: "Hugging Face token", pattern: /\b(hf_[A-Za-z]{34})\b/, group: 1 },
+  { id: "replicate-token", name: "Replicate token", pattern: /\b(r8_[0-9A-Za-z_-]{37})(?![0-9A-Za-z_-])/, group: 1 },
+  { id: "groq-key", name: "Groq API key", pattern: /\b(gsk_[0-9A-Za-z]{52})\b/, group: 1 },
+  { id: "xai-key", name: "xAI API key", pattern: /\b(xai-[0-9A-Za-z_]{80})\b/, group: 1 },
+  { id: "perplexity-key", name: "Perplexity API key", pattern: /\b(pplx-[0-9A-Za-z]{48})\b/, group: 1 },
   { id: "sendgrid-key", name: "SendGrid key", pattern: /\b(SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43})\b/, group: 1 },
   { id: "npm-token", name: "npm token", pattern: /\b(npm_[A-Za-z0-9]{36})\b/, group: 1 },
   // An Azure Storage account key inside its connection string.
   { id: "azure-storage-key", name: "Azure storage key", pattern: /\bAccountKey=([A-Za-z0-9\/+]{86}==)/, group: 1, minEntropy: 4 },
+  // The two keys ASP.NET signs and encrypts sign-in cookies and page state with. Whoever holds them can forge
+  // a sign-in, and on many sites run code, long after the server is patched. "AutoGenerate" isn't one.
+  { id: "aspnet-machine-key", name: "ASP.NET machine key", pattern: /\b(?:validationKey|decryptionKey)\s*=\s*["']([0-9A-Fa-f]{32,256})["']/, group: 1, minEntropy: 2.5, files: /\.(config|xml|transform)$|\.config\.[A-Za-z0-9_-]+$/i },
   { id: "db-url-password", name: "Database password in URL", pattern: /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp):\/\/[^:\s/'"]+:([^@\s'"]{6,})@/, group: 1, minEntropy: 2.5 },
   {
     id: "generic-assignment",
@@ -209,7 +218,7 @@ export function entropy(s: string): number {
 }
 
 // Token prefixes that are public (they only say which service issued the token), so a masked value can keep them.
-const PUBLIC_PREFIX = /^(AKIA|ASIA|AGPA|AIDA|AROA|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|(?:sk|rk)_live_|AIza|sk-ant-|sk-(?:proj|svcacct|admin)-|SG\.|npm_|https:\/\/hooks\.slack\.com\/services\/)/;
+const PUBLIC_PREFIX = /^(AKIA|ASIA|AGPA|AIDA|AROA|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|(?:sk|rk)_live_|AIza|sk-ant-|sk-(?:proj|svcacct|admin)-|sk-or-v1-|hf_|r8_|gsk_|xai-|pplx-|SG\.|npm_|https:\/\/hooks\.slack\.com\/services\/)/;
 
 /** A secret with nothing of its own left: only a public prefix like AKIA or ghp_ stays, so a short password gives away nothing. */
 export function mask(value: string): string {
@@ -286,7 +295,7 @@ export function findEnvPairSecret(nameLine: string, valueLine: string): SecretHi
 // The rules that apply to a file are worked out once per file, not once per line.
 let rulesPath: string | undefined;
 let rulesHere: SecretRule[] = [];
-function rulesForPath(path: string): SecretRule[] {
+export function rulesForPath(path: string): SecretRule[] {
   if (path !== rulesPath) {
     rulesPath = path;
     rulesHere = SECRET_RULES.filter((r) => !r.files || r.files.test(path));
@@ -294,11 +303,13 @@ function rulesForPath(path: string): SecretRule[] {
   return rulesHere;
 }
 
-export function findSecrets(line: string, path = "", only?: Set<string>): SecretHit[] {
+/** @param among the file's rules that could match here, when the caller has worked that out (prefilter.ts). */
+export function findSecrets(line: string, path = "", only?: Set<string>, among: SecretRule[] = rulesForPath(path)): SecretHit[] {
+  if (!among.length) return [];
   const hits: SecretHit[] = [];
   // Most lines name no password, so the password rules are skipped for them without running their patterns.
   const namesPassword = /p(?:ass|wd|w)/i.test(line);
-  for (const rule of rulesForPath(path)) {
+  for (const rule of among) {
     if (only && !only.has(rule.id)) continue;
     if (!namesPassword && (PASSWORD_RULES.has(rule.id) || rule.id === "connection-string-password")) continue;
     if (rule.id === "azure-storage-key" && !line.includes("AccountKey=")) continue;

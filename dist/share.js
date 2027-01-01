@@ -32,10 +32,31 @@ export const ERROR_KINDS = ["timeout", "refused", "dns", "tls", "ssh", "read", "
 export const PQC_NAMES = ["ML-KEM", "Hybrid ML-KEM key exchange", "ML-DSA", "SLH-DSA", "FN-DSA", "Hybrid SSH key exchange"];
 /** Extra algorithm names the encryption map uses beyond the code rules. */
 export const MAP_ALGORITHMS = ["TLS key exchange", "SSH key exchange", "SSH host key", "TLS certificate", "Static RSA key exchange", "SSH weak settings", "Expired certificate", "Certificate name mismatch", "Untrusted certificate", "Self-signed certificate", "Unsigned sign-in tokens",
+    // ca-trust.ts CHAIN_ALGORITHM; listed here so the Worker needn't load certificate code.
+    "Authority browsers will stop trusting",
+    // Files AI assistants and editors act on (agent-files.ts).
+    "Planted AI assistant file", "Command run on open", "Hidden instructions",
     // Cloud account settings (cloud-*.ts).
     "Expiring certificate", "Weak TLS ciphers", "Unencrypted traffic allowed", "Encryption at rest off",
     // Network and connected equipment (map-network.ts NET_RULES; listed here so the Worker needn't load network code).
-    "Telnet", "Plain FTP", "Remote Desktop open", "VNC open", "Remote support tool", "Setup page open", "Admin page over plain HTTP", "Vendor default certificate", "Open print port", "LPD printing", "Camera stream port", "DVR service port", "MQTT without encryption", "Docker API open", "Docker API port open", "Database open on the network", "UPnP on the router", "Router forward from the internet"];
+    "Telnet", "Plain FTP", "Remote Desktop open", "VNC open", "Remote support tool", "Setup page open", "Admin page over plain HTTP", "Vendor default certificate", "Open print port", "LPD printing", "Camera stream port", "DVR service port", "MQTT without encryption", "Docker API open", "Docker API port open", "Database open on the network", "UPnP on the router", "Router forward from the internet",
+    // Software set to, or kept at, a release without a fix (keycloak.ts, wprocket.ts, holes.ts, movabletype.ts, anacron.ts).
+    "Keycloak without the December 2026 fix", "WP Rocket without the November 2026 fix", "Adminer without the December 2026 fix", "PaperCut without the December 2026 fix", "Samba without the December 2026 fix", "File sharing signed with AES-GMAC", "Movable Type without the December 2026 fixes", "Movable Type setup page left on the site", "anacron with a back door (CVE-2026-159651)",
+    // A WordPress site's files (wpplugins.ts).
+    "WordPress plugin open to planted files", "WordPress without the September 2026 fix", "Program file in the WordPress uploads folder", "WordPress uploads folder set to run programs",
+    "AI server open on the network",
+    // A release of an AI package that an intruder published (poisoned.ts).
+    "Poisoned AI package",
+    // An old Vite started so other computers can reach it (vite.ts).
+    "Old Vite open to the network",
+    // mailcow and its webmail (mailcow.ts).
+    "mailcow without the December 28, 2026 fix", "SOGo without the November 2026 fix",
+    // GLPI and its add-on (glpi.ts), and the UI-TARS tool servers (uitars.ts).
+    "GLPI without the fix for CVE-2020-15175", "GLPI GenericObject add-on without the September 2026 fixes", "AI tool server open to the network", "AI tool server with no fix on npm",
+    // Livewire, in a composer.lock (livewire.ts).
+    "Livewire without the December 2026 fix",
+    // Joined from the other December branches.
+    "Web server open to break-ins", "Sign of a break-in", "Page that takes orders", "Script page to check", "Unusual page ending", "Database backup in a web folder", "ASP.NET machine key"];
 /** Algorithm names a summary may carry, besides "other". The service checks against the same set. */
 export const KNOWN_ALGORITHMS = new Set([...Object.keys(ALGORITHMS), ...MAP_ALGORITHMS, ...PQC_NAMES]);
 /** The shape of a rule id: lower case, digits and hyphens. No spaces, dots or slashes, so no host names or addresses. */

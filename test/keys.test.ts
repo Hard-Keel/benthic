@@ -9,7 +9,9 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { scanFile, scanFiles } from "../src/scan.ts";
+import { findPem } from "../src/der.ts";
 import { buildCbom } from "../src/cbom.ts";
+import { readinessScore } from "../src/score.ts";
 import { findInventory } from "../src/inventory.ts";
 import { scanInfra } from "../src/infra.ts";
 import { compareBaseline, readBaseline } from "../src/baseline.ts";
@@ -80,8 +82,26 @@ test("pem: a certificate's key, curve, subject, dates and signature are read", (
 
 test("pem: a weak signature hash counts, except on a self-signed root", () => {
   assert.deepEqual(scanFile("ec.crt", EC_CERT).map((f) => f.algorithm), ["ECDSA"]);
-  const leaf = scanFile("leaf.crt", SHA1_LEAF);
+  const leaf = scanFile("leaf.crt", SHA1_LEAF).filter((f) => f.ruleId !== "pem-certificate-expired");
   assert.deepEqual(leaf.map((f) => [f.algorithm, f.risk]), [["ECDSA", "quantum-vulnerable"], ["SHA-1", "weak-now"]]);
+});
+
+test("pem: a certificate past its end date is a finding; a root in a bundle and one still valid aren't", () => {
+  const lines = (t: string) => t.split("\n").map((text, i) => ({ no: i + 1, text }));
+  const after = Date.parse("2026-12-09T00:00:00Z"), before = Date.parse("2026-12-07T00:00:00Z");
+  const ex = findPem("conf/leaf.crt", lines(SHA1_LEAF), after).findings.filter((f) => f.ruleId === "pem-certificate-expired");
+  assert.equal(ex.length, 1);
+  assert.equal(ex[0].title, "Certificate (leaf.example.com) expired on 2026-12-08");
+  assert.equal(ex[0].risk, "weak-now");
+  assert.equal(findPem("conf/leaf.crt", lines(SHA1_LEAF), before).findings.filter((f) => f.ruleId === "pem-certificate-expired").length, 0);
+  // A list of trusted certificates keeps old ones on purpose, whoever signed them. A server's own chain doesn't.
+  const many = (n: number) => findPem("conf/trusted.pem", lines(Array(n).fill(SHA1_LEAF.trim()).join("\n")), after).findings.filter((f) => f.ruleId === "pem-certificate-expired").length;
+  assert.deepEqual([many(8), many(9)], [8, 0]);
+  // It costs points, but an old file by itself breaks nothing, so it doesn't hold the grade the way weak encryption does.
+  const score = readinessScore(ex);
+  assert.deepEqual([score.score, score.grade, score.holds], [94, "A", []]);
+  // A self-signed root, as found in a bundle of trusted roots, is left out even once it has ended.
+  assert.equal(findPem("conf/ca.crt", lines(EC_CERT), Date.parse("2030-01-01T00:00:00Z")).findings.filter((f) => f.ruleId === "pem-certificate-expired").length, 0);
 });
 
 test("pem: public keys give their size or curve; a short RSA key is weak now", () => {

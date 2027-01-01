@@ -23,6 +23,7 @@ import { OLD_SCOPE_FILE, parseScope, runMap, SCOPE_FILE } from "./map-run.js";
 import { checkProof, parseTarget, proofRecord, publicLookup } from "./map-web.js";
 import { inventoryCautions, inventoryCounts } from "./inventory.js";
 import { pqcReliance, relianceLine } from "./agility.js";
+import { LATER_NOTE } from "./deadlines.js";
 import { checkLiveProfile, checkProfile, liveProfileText, profileText, PROFILES } from "./profile.js";
 import { applySeverity, checkPolicy, parsePolicy, POLICY_FILES, policyFailures, policyText, PolicyError } from "./policy.js";
 import { buildSonar } from "./sonar.js";
@@ -40,8 +41,8 @@ import { buildMapReport, mapHtml, mapText } from "./map-report.js";
 import { buildMapSarif } from "./map-sarif.js";
 import { startUpdateNotice } from "./update-notice.js";
 import { folderKey, INDUSTRIES, loadSettings, saveSettings, settingsPath, sharingState, showNoticeIfNeeded, SIZES } from "./share-config.js";
-export const VERSION = "1.4.0";
-const APP_URL = "https://github.com/apps/hard-keel-quantum-scan";
+export const VERSION = "1.5.0";
+const APP_URL = "https://hardkeel.com/benthic/";
 const HELP = `Hard Keel Benthic ${VERSION}
 
 Finds encryption quantum computers will break, weak encryption, exposed settings and
@@ -111,7 +112,7 @@ Options:
                                AES-128, SHA-256 or ML-KEM-768 (doesn't change the grade)
   --baseline <file>            Compare with an earlier run: a CBOM from --cbom, or
                                --format json output. Shows what went up and down
-  --quiet                      Leave out the closing line about installing on GitHub
+  --quiet                      Leave out the closing line about the Benthic app
   --offline                    Send nothing to Hard Keel
   --version                    Print the version
   --help                       Print this help
@@ -235,7 +236,7 @@ function textReport(findings, filesScanned, quiet, score, inventory = [], librar
             }
         };
         section("Fix now", sorted.filter((f) => f.risk !== "quantum-vulnerable"));
-        section("Plan for later", sorted.filter((f) => f.risk === "quantum-vulnerable"), "Safe today, but quantum computers will be able to break these. NIST plans to phase them out between 2030 and 2035.");
+        section("Plan the move", sorted.filter((f) => f.risk === "quantum-vulnerable"), LATER_NOTE);
     }
     if (inventory.length) {
         // An MD5 or SHA-1 use nobody has classified isn't "nothing to fix" yet; it is listed under worth a look.
@@ -265,7 +266,7 @@ function textReport(findings, filesScanned, quiet, score, inventory = [], librar
             out.push(`  and ${libraries.length - 10} more in the inventory (--cbom)`);
     }
     if (!quiet)
-        out.push("", `Check every pull request automatically: ${APP_URL}`);
+        out.push("", `Check every pull request automatically with the Benthic app: ${APP_URL}`);
     return out.join("\n");
 }
 /** The lattice reliance block for --format json, only when post-quantum encryption was found. */

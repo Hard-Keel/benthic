@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Shield-1.0.0
 // Copyright 2026 Hard Keel (https://hardkeel.com)
 // Human-readable output: pull request comment, check-run annotations, migration report.
+import { DATES_SENTENCE, lastYear, LATER_NOTE } from "./deadlines.js";
 import { gradeSentence } from "./score.js";
 export const COMMENT_MARKER = "<!-- hardkeel-quantum-scan -->";
 const SEV_ORDER = { critical: 0, high: 1, medium: 2, low: 3 };
@@ -121,7 +122,7 @@ export function prComment(fs, opts = {}) {
     if (now.length)
         lines.push("", "#### Fix before merging", "", ...table(now));
     if (later.length) {
-        lines.push("", "#### Plan for later", "", "Safe today, but quantum computers will be able to break these. NIST plans to phase them out between 2030 and 2035.", "", ...table(later));
+        lines.push("", "#### Plan the move", "", LATER_NOTE, "", ...table(later));
     }
     if (fs.length > max)
         lines.push("", `${fs.length - max} more are listed in the check results.`);
@@ -148,18 +149,22 @@ export function migrationPlan(fs) {
         map.set(`${f.risk}|${f.algorithm}`, [...(map.get(`${f.risk}|${f.algorithm}`) ?? []), f]);
     const groups = [...map.values()].map((g) => {
         const f = g[0];
-        let priority = 4;
-        let when = "Before 2035";
+        let priority = 5;
+        let when = "2028 to 2032";
         if (f.risk === "secret")
             [priority, when] = [0, "Now"];
         else if (f.risk === "exposed")
             [priority, when] = [1, "Now"];
         else if (f.risk === "weak-now")
             [priority, when] = [1, "Now"];
-        else if (f.primitive === "key-agreement" || f.primitive === "public-key-encryption")
-            [priority, when] = [2, "By 2030"];
-        else
-            [priority, when] = [3, "By 2030 to 2035"];
+        else {
+            // NIST's date first, then key exchange ahead of signatures: what is sent today can be recorded and read later.
+            const soon = g.some((x) => lastYear(x) === 2027);
+            const kex = f.primitive === "key-agreement" || f.primitive === "public-key-encryption";
+            priority = (soon ? 2 : 4) + (kex ? 0 : 1);
+            if (soon)
+                when = "By the end of 2027";
+        }
         return { algorithm: f.algorithm, risk: f.risk, count: g.length, files: [...new Set(g.map((x) => x.file))], fix: f.fix, priority, when };
     });
     return groups.sort((a, b) => a.priority - b.priority || b.count - a.count);
@@ -174,7 +179,7 @@ export function migrationReportMarkdown(repo, fs, scannedAt, score, coverage, no
         ...(note ? [`**${escText(note)}**`, ""] : []),
         `Scanned ${scannedAt}. ${c.quantum} use${c.quantum === 1 ? "" : "s"} of encryption quantum computers will break, ${c.weak} of weak encryption, ${c.exposed} exposed infrastructure setting${c.exposed === 1 ? "" : "s"}, and ${c.secrets} leaked key${c.secrets === 1 ? "" : "s"} or password${c.secrets === 1 ? "" : "s"}.`,
         "",
-        "NIST's final transition plan (IR 8547, October 2026) deprecates today's public-key algorithms (RSA, elliptic curve, Diffie-Hellman) after 2030 and disallows them after 2035. Key exchange comes first, because encrypted traffic recorded today can be decrypted once a large quantum computer exists.",
+        `${DATES_SENTENCE} Those dates are from December 30, 2026 and replace the earlier 2030 and 2035. Within each date, key exchange comes first, because encrypted traffic recorded today can be decrypted once a large quantum computer exists.`,
         "",
         "| Order | What | Uses | Files | When | Move to |",
         "| --- | --- | --- | --- | --- | --- |",

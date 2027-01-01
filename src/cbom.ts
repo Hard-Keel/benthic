@@ -146,7 +146,7 @@ function materialComponents(findings: Finding[], algRef: (f: Finding) => string,
   const seen = new Set<string>();
   for (const f of findings) {
     const m = f.material;
-    if (!m || f.ruleId.endsWith("-weak-signature")) continue;
+    if (!m || f.ruleId.endsWith("-weak-signature") || f.ruleId.endsWith("-expired")) continue;
     const key = `${f.file}:${f.line}:${m.subject ?? ""}`;
     if (seen.has(key)) continue;
     seen.add(key);

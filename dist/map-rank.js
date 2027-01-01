@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: PolyForm-Shield-1.0.0
 // Copyright 2026 Hard Keel (https://hardkeel.com)
 // Ranks every finding by what breaks first, and turns code findings into map findings.
+import { CERT_STOPGAP, lastYear } from "./deadlines.js";
+import { partOf } from "./score.js";
 export function tierOf(f) {
     if (f.risk !== "quantum-vulnerable")
         return 1;
@@ -21,22 +23,25 @@ export function ratingOf(f, tier = tierOf(f)) {
         return "high";
     return f.internetFacing || f.longLived || recordable(f) ? "medium" : "low";
 }
-/** What breaks first: tier, then rating, then internet-facing and long-lived ahead of the rest, then severity. */
+/** What breaks first: tier, then rating, then NIST's earlier date, then internet-facing and long-lived ahead of the rest, then severity. */
 export function rank(findings) {
     return findings
         .map((f) => {
         const tier = tierOf(f);
-        return { ...f, tier, rating: ratingOf(f, tier) };
+        const small = /-cert-quantum$/.test(f.ruleId) && lastYear(f) === 2027 && !f.fix.includes(CERT_STOPGAP);
+        return { ...f, ...(small ? { fix: `${f.fix} ${CERT_STOPGAP}` } : {}), tier, rating: ratingOf(f, tier) };
     })
         .sort((a, b) => a.tier - b.tier ||
         RATE[a.rating] - RATE[b.rating] ||
+        (a.tier === 1 ? 0 : lastYear(a) - lastYear(b)) ||
         Number(b.internetFacing) - Number(a.internetFacing) ||
         Number(!!b.longLived) - Number(!!a.longLived) ||
         SEV[a.severity] - SEV[b.severity] ||
         a.area.localeCompare(b.area) ||
         a.target.localeCompare(b.target));
 }
-export function fromCodeFinding(f) {
+export function fromCodeFinding(f, pqc = []) {
+    const use = f.primitive === "signature" ? "signature" : "key-establishment";
     return {
         area: "code",
         target: `${f.file}:${f.line}`,
@@ -49,6 +54,9 @@ export function fromCodeFinding(f) {
         fix: f.fix,
         internetFacing: false,
         keySize: f.keySize,
+        ...(f.curve ? { curve: f.curve } : {}),
+        ...(f.primitive === "signature" ? { part: partOf(f) } : {}),
+        ...(f.risk === "quantum-vulnerable" && pqc.some((p) => p.use === use && p.file === f.file) ? { paired: true } : {}),
     };
 }
 /** Back to the code scanner's shape, so the CycloneDX inventory builder can be reused. */
@@ -64,6 +72,9 @@ export function toFinding(f) {
         file: f.target,
         line: 0,
         snippet: "",
+        ...(f.curve ? { curve: f.curve } : {}),
+        ...(f.part ? { part: f.part } : {}),
+        ...(f.paired ? { paired: true } : {}),
         fix: f.fix,
         keySize: f.keySize,
     };

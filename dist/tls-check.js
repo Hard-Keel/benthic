@@ -8,6 +8,7 @@
 // Nothing else is probed (no old TLS versions, no cipher sweeps): the full checks stay in
 // `benthic map`, which needs proof that the domain is yours.
 import { canTestHybrid, handshake, HYBRID_GROUPS, parseTarget, sshFindings, sshKexInit } from "./map-web.js";
+import { CHAIN_ALGORITHM, chainVerdict } from "./ca-trust.js";
 import { toFinding } from "./map-rank.js";
 import { materialFindings, parseCertificate } from "./der.js";
 export const MAX_TLS_TARGETS = 20;
@@ -91,6 +92,9 @@ export async function checkTlsQuick(t, hs = handshake, hybridTestable = canTestH
             certificate = { ...p.material, key: k ? (k.algorithm ? `${k.algorithm}${k.keySize ? `-${k.keySize}` : ""}${k.curve ? ` ${k.curve}` : ""}` : k.pqc?.algorithm) ?? undefined : undefined };
             findings.push(...materialFindings(t.label, 0, "CERTIFICATE", p).findings.map((f) => ({ ...f, snippet: `${t.label} certificate ${p.material.subject ?? ""}`.trim() })));
         }
+        const v = main.authorized && main.chain?.length ? chainVerdict(main.chain) : null;
+        if (v)
+            findings.push({ kind: "config", ruleId: "tls-cert-p256-authority", title: `${t.label}: ${v.title}`, algorithm: CHAIN_ALGORITHM, primitive: "signature", risk: v.outlives ? "exposed" : "quantum-vulnerable", severity: v.outlives ? "high" : "low", file: t.label, line: 0, snippet: `${t.label} certificate chain`, fix: v.fix });
     }
     let cnsaResult;
     if (cnsa && main.protocol === "TLSv1.3") {

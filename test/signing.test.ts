@@ -28,6 +28,12 @@ test("js: signing and key encryption the way JWT and auth libraries write it", (
   ]);
 });
 
+test("js: noble's key exchange is not mistaken for signing", () => {
+  assert.deepEqual(algs("lib/a.js", 'import { x25519 } from "@noble/curves/ed25519.js";\nconst s = x25519.getSharedSecret(a, b);'), ["X25519@1", "X25519@2"]);
+  assert.deepEqual(algs("lib/b.js", 'import { ed25519 } from "@noble/curves/ed25519";'), ["Ed25519@1"]);
+  assert.deepEqual(algs("lib/c.js", "const s = p384.getSharedSecret(a, b);"), ["ECDH@1"]);
+});
+
 test("python, go and java: JWT algorithms and RSA libraries", () => {
   assert.deepEqual(algs("app/auth.py", 'token = jwt.encode(claims, key, algorithm="RS256")\nsig = key.sign(data, ec.ECDSA(hashes.SHA256()))\n(pub, priv) = rsa.newkeys(1024)'), ["RSA signature@1", "ECDSA@2", "RSA@3"]);
   assert.equal(scanFile("app/auth.py", "(pub, priv) = rsa.newkeys(1024)")[0].risk, "weak-now");

@@ -141,7 +141,7 @@ export function certFromPem(pem, target, now, internetFacing, what = "Certificat
     if (k.notAfter !== undefined && !Number.isNaN(k.notAfter) && k.notAfter < now.getTime())
         return { target, ruleId: "cloud-cert-expired", title: `${what} has expired`, algorithm: "Expired certificate", primitive: "protocol", risk: "weak-now", severity: "medium", fix: "Delete it if nothing uses it, or replace it.", internetFacing };
     if (k.type === "rsa" && k.bits && k.bits < 2048)
-        return { target, ruleId: "cloud-cert-small-rsa", title: `${what} uses a ${k.bits}-bit RSA key`, algorithm: "RSA", primitive: "signature", risk: "weak-now", severity: "high", keySize: k.bits, fix: "Reissue with at least a 2048-bit RSA key, or ECDSA P-256.", internetFacing };
+        return { target, ruleId: "cloud-cert-small-rsa", title: `${what} uses a ${k.bits}-bit RSA key`, algorithm: "RSA", primitive: "signature", risk: "weak-now", severity: "high", keySize: k.bits, fix: "Reissue with an ECDSA P-384 key, or RSA of at least 3072 bits.", internetFacing };
     if (k.type === "rsa" || k.type === "ec" || k.type === "ed25519")
         return { target, ruleId: "cloud-cert-quantum", title: `${what} uses ${k.type === "rsa" ? `${k.bits}-bit RSA` : k.type === "ec" ? `ECDSA ${CURVE_NAME[k.curve ?? ""] ?? k.curve ?? ""}`.trim() : "Ed25519"}`, algorithm: k.type === "rsa" ? "RSA signature" : k.type === "ec" ? "ECDSA" : "Ed25519", primitive: "signature", risk: "quantum-vulnerable", severity: "medium", keySize: k.bits, fix: "Plan to move to ML-DSA certificates once your certificate authority offers them. Short-lived certificates make the switch easy.", internetFacing };
     return null;

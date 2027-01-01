@@ -7,14 +7,15 @@
 import { watch as fsWatch, existsSync, statSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { basename, dirname } from "node:path";
-import { shouldScan } from "./scan.js";
+import { readsComposerLock } from "./livewire.js";
+import { readsLock, shouldScan } from "./scan.js";
 /** Package databases that change when software is installed or upgraded. */
 export const PACKAGE_DBS = ["/var/lib/dpkg/status", "/var/lib/rpm/rpmdb.sqlite", "/var/lib/rpm/Packages", "/lib/apk/db/installed"];
 /** Editor and log churn that never needs a scan. */
 const NOISE = /(^|\/)(\.git|node_modules)(\/|$)|\.(log|swp|swx|tmp|bak|pid|lock)$|~$|(^|\/)\.#|(^|\/)4913$/i;
 export function relevantChange(rel) {
     const p = rel.split("\\").join("/");
-    return !NOISE.test(p) && shouldScan(p);
+    return readsLock(p) || (readsComposerLock(p) && shouldScan(p.replace(/\.lock$/i, ".json"))) || (!NOISE.test(p) && shouldScan(p));
 }
 /** What watch would listen to, and which jobs each change re-runs. */
 export function watchTargets(cfg, exists = existsSync) {

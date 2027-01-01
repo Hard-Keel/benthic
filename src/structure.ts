@@ -68,6 +68,7 @@ export function fileConstants(path: string, code: string[]): Map<string, Constan
     out.set(name, { value, line: i + 1, name });
   });
   // Any other assignment to the same name also makes it ambiguous: X = something_else().
+  if (!out.size) return out;
   const reassigned = new RegExp(`(?:^|[^\\w$.])(${NAME})\\s*(?:[-+*/|&]?=)(?!=)`, "g");
   for (const text of code) for (const m of text.matchAll(reassigned)) if (out.has(m[1])) seen.set(m[1], (seen.get(m[1]) ?? 0) + (def.re.test(text) ? 0 : 1));
   for (const [name, n] of seen) if (n !== 1) out.delete(name);

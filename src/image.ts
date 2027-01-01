@@ -23,13 +23,13 @@ import { homedir, platform as osPlatform } from "node:os";
 import { createGunzip, gunzipSync, gzipSync } from "node:zlib";
 import * as zlib from "node:zlib";
 import type { Readable } from "node:stream";
-import { knownLibrary, type Library, type LibraryRisk } from "./deps.ts";
+import { knownLibrary, LIBOQS_PROVIDES, type Library, type LibraryRisk } from "./deps.ts";
 import { runHost, type HostIO } from "./map-host.ts";
 import { ActivityLog } from "./map-activity.ts";
 import { toFinding } from "./map-rank.ts";
 import type { Finding } from "./types.ts";
 import { binaryFormat, embeddedLibraries, readKeystore, type EmbeddedLibrary } from "./native.ts";
-import { materialFindings, pemKeyTypes, pgpKeyTypes } from "./der.ts";
+import { expiredFinding, materialFindings, pemKeyTypes, pgpKeyTypes } from "./der.ts";
 
 // ---------- tar ----------
 
@@ -254,12 +254,12 @@ const KEY_FILE = /\.(pem|crt|cer|key|pub|p8|jwk|jwks)$/i;
 const KEYSTORE = /\.(jks|keystore|jceks|p12|pfx)$|(^|\/)(keystore|truststore)$/i;
 const NATIVE_LIB = /\.(so(\.\d+)*|dylib|dll|node)$/;
 const PACKAGE_DIRS = /(^|\/)(node_modules|site-packages|dist-packages|vendor|\.git|__pycache__|\.cache|\.npm|\.cargo\/registry|go\/pkg\/mod)\//;
-const CODE_EXT = /\.(js|mjs|cjs|jsx|ts|mts|cts|tsx|py|rb|go|java|kt|kts|scala|cs|c|cc|cpp|cxx|h|hpp|rs|php|swift|sol|sh|bash|ya?ml|json|toml|ini|conf|cfg|cnf|env|properties|xml|tf|pem|crt|cer|key|pub)$|(^|\/)(dockerfile|\.env[^/]*|nginx\.conf|caddyfile)$/i;
+const CODE_EXT = /\.(js|mjs|cjs|jsx|ts|mts|cts|tsx|py|rb|go|java|kt|kts|scala|cs|c|cc|cpp|cxx|h|hpp|rs|php[3-8]?|phtml|swift|sol|sh|bash|ya?ml|json|toml|ini|conf|cfg|cnf|env|properties|xml|tf|pem|crt|cer|key|pub)$|(^|\/)(dockerfile|\.env[^/]*|nginx\.conf|caddyfile|mt-(?:wizard|check)\.cgi|lib\/MT\.pm)$/i;
 const MAX_TEXT = 2 * 1024 * 1024;
 const MAX_PROBE = 300 * 1024 * 1024;
 
 /** The settings files read in full wherever they sit. */
-const SETTINGS = /^(etc\/(ssh\/(sshd_config|ssh_config)(\.d\/[^/]+)?|ssh\/ssh_host_[a-z0-9_]+_key(\.pub)?|ssl\/openssl\.cnf|pki\/tls\/openssl\.cnf|crypto-policies\/config|os-release|nginx\/.+|apache2\/.+|httpd\/.+|haproxy\/.+|letsencrypt\/live\/.+)|usr\/lib\/ssl\/openssl\.cnf|usr\/lib\/os-release|root\/\.ssh\/[^/]+)$/;
+const SETTINGS = /^(etc\/(ssh\/(sshd_config|ssh_config)(\.d\/[^/]+)?|ssh\/ssh_host_[a-z0-9_-]+_key(\.pub)?|ssl\/openssl\.cnf|pki\/tls\/openssl\.cnf|crypto-policies\/config|os-release|nginx\/.+|apache2\/.+|httpd\/.+|haproxy\/.+|letsencrypt\/live\/.+)|usr\/lib\/ssl\/openssl\.cnf|usr\/lib\/os-release|root\/\.ssh\/[^/]+)$/;
 const PACKAGE_DB = /^(var\/lib\/dpkg\/status|var\/lib\/dpkg\/status\.d\/[^/]+|lib\/apk\/db\/installed)$/;
 const NODE_PKG = /(^|\/)node_modules\/(@[^/]+\/)?[^/]+\/package\.json$/;
 const PY_META = /(^|\/)(site|dist)-packages\/[^/]+\.(dist-info\/METADATA|egg-info\/PKG-INFO)$/;
@@ -931,8 +931,8 @@ export function judgePackage(name: string, version: string): Judged | null {
   if (n === "boringssl") return { product: "BoringSSL", provides: "TLS, RSA, ECDSA; recent builds add ML-KEM hybrid key exchange", risk: "check" };
   if (n === "libressl") return { product: "LibreSSL", provides: "TLS, RSA, ECDSA; check its release notes for ML-KEM support", risk: "check" };
   if (n === "ring") return { product: "ring (Rust)", provides: "RSA, ECDSA, Ed25519, X25519; no post-quantum methods", risk: "quantum-vulnerable" };
-  if (/^(liboqs\d*|liboqs)$/.test(n)) return { product: "liboqs", provides: "Post-quantum algorithms (Open Quantum Safe)", risk: "quantum-safe" };
-  if (/^(oqs-provider|openssl-oqs-provider)$/.test(n)) return { product: "oqs-provider", provides: "Post-quantum algorithms for OpenSSL 3", risk: "quantum-safe" };
+  if (/^(liboqs\d*|liboqs)$/.test(n)) return { product: "liboqs", provides: LIBOQS_PROVIDES, risk: "check" };
+  if (/^(oqs-provider|openssl-oqs-provider)$/.test(n)) return { product: "oqs-provider", provides: `OpenSSL 3 with liboqs: ${LIBOQS_PROVIDES}`, risk: "check" };
   return null;
 }
 
@@ -1092,7 +1092,8 @@ export function imageScanInput(img: LoadedImage, label: string): ImageScanInput 
         const id = `${c.material.subject}|${c.material.notAfter}|${c.key?.algorithm}`;
         if (seen.has(id)) continue;
         seen.add(id);
-        storeFindings.push(...materialFindings(path, 1, "CERTIFICATE", c).findings.map((f) => ({ ...f, snippet: `${ks.format} entry "${e.alias}": ${f.snippet.replace(/^-----BEGIN CERTIFICATE-----\s*/, "")}`.slice(0, 160) })));
+        const ex = expiredFinding(path, 1, c);
+        storeFindings.push(...[...materialFindings(path, 1, "CERTIFICATE", c).findings, ...(ex ? [ex] : [])].map((f) => ({ ...f, snippet: `${ks.format} entry "${e.alias}": ${f.snippet.replace(/^-----BEGIN CERTIFICATE-----\s*/, "")}`.slice(0, 160) })));
       }
     }
   }
@@ -1151,7 +1152,7 @@ export function imageScanInput(img: LoadedImage, label: string): ImageScanInput 
     const file = norm(f.target);
     // Point at the setting where there is one, otherwise the file's first line.
     const lines = (fs.read(file) ?? "").split(/\r?\n/);
-    const at = /^ssh-/.test(f.ruleId) ? lines.findIndex((l) => /^\s*(KexAlgorithms|Ciphers|MACs|HostKeyAlgorithms)\s/i.test(l)) : -1;
+    const at = /^ssh-/.test(f.ruleId) ? lines.findIndex((l) => /^\s*(KexAlgorithms|Ciphers|MACs|HostKeyAlgorithms)\s/i.test(l)) : f.ruleId === "host-anacron-backdoor" ? lines.indexOf("Package: anacron") : -1;
     return { ...toFinding(f), file, line: at >= 0 ? at + 1 : fs.read(file) !== null ? 1 : 0 };
   });
   const findings = [...hostFindings, ...storeFindings];

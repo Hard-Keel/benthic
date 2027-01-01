@@ -16,7 +16,8 @@ export interface CryptoRule {
   // Optional: text one of which every match contains, exactly as written. Lets a line without any be skipped cheaply.
   needs?: string[];
   // Either a fixed algorithm, or a function that maps the regex match to one.
-  algorithm: string | ((m: RegExpMatchArray) => string | null);
+  // The file's lines and where the match is, for a line that means nothing without the ones around it.
+  algorithm: string | ((m: RegExpMatchArray, at?: { lines: string[]; idx: number }) => string | null);
   // Optional regex (run on the same line) whose first group is a key size in bits.
   keySize?: RegExp;
   // Optional key size or curve worked out from the match, when a regex can't say it.
@@ -36,6 +37,25 @@ const HASH_FIX = "Switch to SHA-256 or SHA-3, unless it is only a non-security c
 const CIPHER_FIX = "Switch to AES-256-GCM.";
 const TLS_FIX = "Require TLS 1.2 or later, ideally TLS 1.3.";
 
+/**
+ * What happened to SIKE and to SIDH, the exchange under it. Castryck and Decru published the attack on July 30, 2022
+ * (eprint.iacr.org/2022/975). Checked there December 23, 2026.
+ */
+export const SIKE_BROKEN = "SIKE and SIDH, the method under it, were broken in 2022: one ordinary computer works out the secret key, in about ten minutes at the smallest size.";
+
+/**
+ * SIKE and SIDH by their parameter sets, which nothing else is named after: SIKEp434, "SIKE-p751-compressed",
+ * OQS_KEM_alg_sike_p610, sidh.Fp503, SIKE_LEVEL1. The bare words are left alone: "sike" is slang and Sidh a surname.
+ * CSIDH is a different method that this attack doesn't reach, so a c in front rules it out.
+ */
+export const SIKE_NAME = /(?<![Cc])(?:SIKE|SIDH)(?:[-_.]?(?:R[1-4][-_])?F?p[-_]?(?:434|503|587|610|751|964)(?![0-9])|[-_]LEVEL[-_]?[1235](?![0-9]))/i;
+
+/** SIKE by itself, or paired with a classical exchange in one name: X25519SIKEp434, p256_sikep434, ecdh-nistp256-sike-p434-sha256. */
+export function sikeKind(m: RegExpMatchArray): "SIKE" | "SIKE hybrid" {
+  const before = (m.input ?? "").slice(0, m.index ?? 0);
+  return /(?:X25519|X448|(?:sec|nist)?P[-_]?(?:256|384|521)(?:r1)?)[-_]?$/i.test(before) ? "SIKE hybrid" : "SIKE";
+}
+
 // Classification of every algorithm the rules can emit.
 export const ALGORITHMS: Record<string, AlgorithmInfo> = {
   RSA: { primitive: "public-key-encryption", risk: "quantum-vulnerable", severity: "high", fix: `${KEM_FIX} For signatures, use ML-DSA (FIPS 204).` },
@@ -45,6 +65,8 @@ export const ALGORITHMS: Record<string, AlgorithmInfo> = {
   EC: { primitive: "signature", risk: "quantum-vulnerable", severity: "medium", fix: `${SIG_FIX} For key exchange, use ML-KEM (FIPS 203).` },
   ECDH: { primitive: "key-agreement", risk: "quantum-vulnerable", severity: "high", fix: KEM_FIX },
   DH: { primitive: "key-agreement", risk: "quantum-vulnerable", severity: "high", fix: KEM_FIX },
+  "Pairing-based curve": { primitive: "signature", risk: "weak-now", severity: "high", fix: "Curves made for pairings, such as BLS12-381 and BN254, are on the short list US agencies asked on December 30, 2026 to be replaced at once, after new mathematics from AI labs. Plan the move now, with whoever sets the format: ML-DSA for signatures. Until then, don't let this be the only thing that protects something valuable." },
+  "DH group 22 to 24": { primitive: "key-agreement", risk: "weak-now", severity: "high", fix: "Diffie-Hellman groups 22, 23 and 24 are no longer approved, and US agencies asked on December 30, 2026 for them to be replaced at once. Use group 20 (P-384) or 16 (4096-bit) now, and add ML-KEM to the exchange (RFC 9370) once both ends of the connection have it." },
   X25519: { primitive: "key-agreement", risk: "quantum-vulnerable", severity: "high", fix: KEM_FIX },
   X448: { primitive: "key-agreement", risk: "quantum-vulnerable", severity: "high", fix: KEM_FIX },
   Ed25519: { primitive: "signature", risk: "quantum-vulnerable", severity: "medium", fix: SIG_FIX },
@@ -59,6 +81,8 @@ export const ALGORITHMS: Record<string, AlgorithmInfo> = {
   "TLS 1.0/1.1": { primitive: "protocol", risk: "weak-now", severity: "high", fix: TLS_FIX },
   "Weak TLS ciphers": { primitive: "protocol", risk: "weak-now", severity: "high", fix: "Allow only AES-GCM and ChaCha20 cipher suites." },
   "SSH key exchange": { primitive: "key-agreement", risk: "quantum-vulnerable", severity: "high", fix: "Offer mlkem768x25519-sha256 first (OpenSSH 9.9+, Go x/crypto 0.31+), or sntrup761x25519-sha512, keeping the classical methods after it." },
+  SIKE: { primitive: "key-agreement", risk: "weak-now", severity: "high", fix: `${SIKE_BROKEN} Replace it with ML-KEM-768 (FIPS 203), ideally as the hybrid X25519MLKEM768, and treat anything sent under it as readable.` },
+  "SIKE hybrid": { primitive: "key-agreement", risk: "quantum-vulnerable", severity: "high", fix: `${SIKE_BROKEN} Only the classical half of this pair still protects anything, so it has no protection against quantum computers. Replace it with the hybrid X25519MLKEM768.` },
   "TLS key exchange": { primitive: "key-agreement", risk: "quantum-vulnerable", severity: "high", fix: "Put the hybrid group X25519MLKEM768 first in the list (OpenSSL 3.5+, BoringSSL, Go 1.24+), keeping the classical groups after it for older clients." },
 };
 
@@ -121,6 +145,35 @@ function onlyNamesProtocol(m: RegExpMatchArray): boolean {
   return /\b(?:hasattr|getattr|warn|deprecat)/i.test(line);
 }
 
+/**
+ * Groups 22 to 24 of RFC 5114 by the names VPN and TLS settings use: strongSwan's modp2048s256, OpenSSL's dh_2048_256,
+ * Azure's DHGroup24 and PFS24, AWS's lists of numbers, Libreswan's aes256-sha2;dh24, Cisco's pfs group24, FortiGate's
+ * dhgrp 24 and Juniper's dh-group group24. A line that names many groups is a list of what exists, not a choice.
+ */
+export const OLD_DH = /\b(?:modp(?:1024s160|2048s(?:224|256))|dh_(?:1024_160|2048_(?:224|256))|(?:DHGroup|PFS)2[234])\b|\b(?:tunnel[12]_)?(?:phase[12]_)?dh_group_numbers["']?\s*[:=]\s*\[[\d\s,]*\b2[234]\b|\b(?:aes|3des|sha|md5|chacha)[\w+,-]*[;-]dh2[234]\b|^\s*(?:set\s+(?:pfs\s+group|dhgrp\s+(?:\d+\s+)*)|(?:set\s[^#]*\s)?dh-group\s+group)2[234]\b/;
+/** From how many groups on one line it reads as a list of what exists. */
+export const DH_LIST = 5;
+/** A bare "group 24", as Cisco writes it inside a key exchange policy. Alone it could be a group of anything. */
+export const CISCO_GROUP = /^\s+group\s+(?:\d+\s+)*2[234](?:\s+\d+)*\s*$/;
+const CISCO_POLICY = /^\s*crypto\s+(?:ikev[12]|isakmp)\s+(?:proposal|policy)\b/;
+/** How far above a "group" line its policy may open: a policy holds a handful of settings. */
+const POLICY_REACH = 11;
+const inCiscoPolicy = (_: RegExpMatchArray, at?: { lines: string[]; idx: number }) => {
+  for (let i = (at?.idx ?? 0) - 1, end = (at?.idx ?? 0) - POLICY_REACH; at && i >= 0 && i >= end; i--) {
+    if (CISCO_POLICY.test(at.lines[i])) return "DH group 22 to 24";
+    if (/^\S/.test(at.lines[i]) && at.lines[i].trim() !== "!") return null; // another section began
+  }
+  return null;
+};
+
+/** The bits in a classic Diffie-Hellman group too small to hold today, by its modp name. */
+const MODP_BITS: Record<string, number> = { modp1: 768, modp2: 1024, modp5: 1536 };
+
+const choosesOldDh = (m: RegExpMatchArray) => !/dh_group_numbers/i.test(m[0]) && ((m.input ?? "").match(/\b(?:modp\d+(?:s\d+)?|DHGroup\d+|PFS\d+|dh_\d+_\d+)\b/gi)?.length ?? 0) >= DH_LIST ? null : "DH group 22 to 24";
+
+/** Curves made for pairings, by the names libraries give them: bls12_381, BLS12-377, bn254, alt_bn128, bn256.G1. */
+export const PAIRING = /(?<![A-Za-z0-9])(?:bls[-_]?12[-_]?(?:377|381)|bls48[-_]?581|bw6[-_]?761|(?:alt_?)?bn[-_]?(?:254|128)|bn256\.(?:G[12T]|Pair|Random\w*|ScalarBaseMult))(?![0-9])/i;
+
 const ETH = { curve: "secp256k1" };
 const CODE_AND_CONFIG: Lang[] = ["js", "python", "go", "java", "config"];
 
@@ -147,7 +200,7 @@ export const CRYPTO_RULES: CryptoRule[] = [
   { id: "py-ec-generate", langs: ["python"], pattern: /\bec\.generate_private_key\s*\(|\bECC\.generate\s*\(|\bSigningKey\.generate\s*\(/, algorithm: "ECDSA" },
   { id: "py-ecdh", langs: ["python"], pattern: /\bec\.ECDH\s*\(/, algorithm: "ECDH" },
   { id: "py-dsa", langs: ["python"], pattern: /\bdsa\.generate_private_key\s*\(|\bDSA\.generate\s*\(/, algorithm: "DSA" },
-  { id: "py-dh", langs: ["python"], pattern: /\bdh\.generate_parameters\s*\(/, algorithm: "DH" },
+  { id: "py-dh", langs: ["python"], pattern: /\bdh\.generate_parameters\s*\(/, algorithm: "DH", keySize: /\bkey_size\s*=\s*(\d{3,5})/ },
   { id: "py-ed25519", langs: ["python"], pattern: /\bEd25519PrivateKey\b/, algorithm: "Ed25519" },
   { id: "py-x25519", langs: ["python"], pattern: /\bX25519PrivateKey\b/, algorithm: "X25519" },
   { id: "py-ecdsa-sign", langs: ["python"], pattern: /\bec\.ECDSA\s*\(/, algorithm: "ECDSA" },
@@ -168,17 +221,20 @@ export const CRYPTO_RULES: CryptoRule[] = [
   // ---------- JavaScript / TypeScript ----------
   { id: "js-generate-keypair", langs: ["js"], pattern: /\bgenerateKeyPair(?:Sync)?\s*\(\s*['"`]([a-z0-9-]+)['"`]/i, algorithm: (m) => keyType(m[1]), keySize: /modulusLength\s*:\s*(\d{3,5})/ },
   { id: "js-ecdh", langs: ["js"], pattern: /\bcreateECDH\s*\(/, algorithm: "ECDH" },
-  { id: "js-dh", langs: ["js"], pattern: /\bcreateDiffieHellman(?:Group)?\s*\(/, algorithm: "DH" },
+  { id: "js-dh", langs: ["js"], pattern: /\b(?:create|get)DiffieHellman(?:Group)?\s*\((?:\s*(?:['"`](modp\d+)['"`]|(\d{3,5})(?=\s*[,)])))?/, algorithm: "DH", detail: (m) => ({ keySize: m[1] ? MODP_BITS[m[1]] : m[2] ? Number(m[2]) : undefined }) },
   { id: "js-webcrypto", langs: ["js"], pattern: /name\s*:\s*['"`](RSA-OAEP|RSASSA-PKCS1-v1_5|RSA-PSS|ECDSA|ECDH|Ed25519|X25519)['"`]/, algorithm: (m) => ({ "RSA-OAEP": "RSA encryption", "RSASSA-PKCS1-v1_5": "RSA signature", "RSA-PSS": "RSA signature" } as Record<string, string>)[m[1]] ?? keyType(m[1]), keySize: /modulusLength\s*:\s*(\d{3,5})/ },
   { id: "js-jwt-alg", langs: ["js"], pattern: /\balgorithms?\s*:\s*\[?\s*['"`]((?:RS|PS|ES)(?:256|384|512)|EdDSA)['"`]/, algorithm: (m) => (m[1].startsWith("ES") ? "ECDSA" : m[1] === "EdDSA" ? "Ed25519" : "RSA signature"), detail: (m) => joseHash(m[1]) },
   // Signing and key encryption by name, as JWT, JOSE and signing libraries spell them.
   { id: "js-sign-rsa", langs: ["js"], pattern: /\b(?:createSign|createVerify)\s*\(\s*['"`](?:RSA-SHA|sha\d+WithRSAEncryption)/i, algorithm: "RSA signature" },
   { id: "js-sign-ecdsa", langs: ["js"], pattern: /\b(?:createSign|createVerify)\s*\(\s*['"`]ecdsa-with-SHA/i, algorithm: "ECDSA" },
+  { id: "js-sign-dsa", langs: ["js"], pattern: /\b(?:createSign|createVerify)\s*\(\s*['"`](?:id-)?dsa(?:['"`]|-sha|-with-sha|WithSHA)/i, algorithm: "DSA" },
   { id: "js-rsa-encrypt", langs: ["js"], pattern: /\b(?:publicEncrypt|privateDecrypt)\s*\(|\bRSA_PKCS1_OAEP_PADDING\b/, algorithm: "RSA encryption" },
   { id: "js-jwk-kty", langs: ["js"], pattern: /\bkty\s*:\s*['"`](RSA|EC|OKP)['"`]/, algorithm: (m) => jwkAlgorithm(m[1], m.input ?? ""), detail: (m) => ({ curve: curveIn(m.input ?? "") }) },
   { id: "js-jwk-crv", langs: ["js"], pattern: /\bcrv\s*:\s*['"`](P-256|P-384|P-521|secp256k1|Ed25519|Ed448|X25519|X448)['"`]/, algorithm: (m) => (/^(Ed|X)/.test(m[1]) ? m[1] : "EC"), detail: (m) => ({ curve: curveIn(m[1]) }) },
   { id: "js-elliptic", langs: ["js"], pattern: /\bnew\s+(?:elliptic\.)?(?:EC|ec|eddsa)\s*\(\s*['"`](secp256k1|p256|p384|p521|curve25519|ed25519)['"`]/, algorithm: (m) => (m[1] === "ed25519" ? "Ed25519" : m[1] === "curve25519" ? "X25519" : "ECDSA") },
-  { id: "js-noble-curves", langs: ["js"], pattern: /['"`]@noble\/curves\/(secp256k1|p256|p384|p521|nist|ed25519|ed448)(?:\.js)?['"`]/, algorithm: (m) => (m[1] === "ed25519" ? "Ed25519" : m[1] === "ed448" ? "Ed448" : "ECDSA") },
+  { id: "js-noble-curves", langs: ["js"], pattern: /['"`]@noble\/curves\/(secp256k1|p256|p384|p521|nist|ed25519|ed448)(?:\.js)?['"`]/, algorithm: (m) => (m[1] === "ed25519" ? (/\bx25519\b/.test(m.input ?? "") ? "X25519" : "Ed25519") : m[1] === "ed448" ? (/\bx448\b/.test(m.input ?? "") ? "X448" : "Ed448") : "ECDSA") },
+  // The same library's key exchange, which the import line can't show for the P curves and secp256k1.
+  { id: "js-noble-exchange", langs: ["js"], pattern: /\b(secp256k1|p256|p384|p521|x25519|x448)\.getSharedSecret\s*\(/, algorithm: (m) => (m[1] === "x25519" ? "X25519" : m[1] === "x448" ? "X448" : "ECDH"), detail: (m) => ({ curve: curveIn(m[1]) }) },
   { id: "js-tweetnacl", langs: ["js"], pattern: /\bnacl\.(sign|box)(?:\.keyPair)?\s*\(/, algorithm: (m) => (m[1] === "sign" ? "Ed25519" : "X25519") },
   { id: "jwt-alg-name", langs: ["js", "python", "java", "go"], pattern: /['"`]((?:RS|PS|ES)(?:256|384|512)|ES256K|EdDSA)['"`]/, algorithm: (m) => (m[1].startsWith("ES") ? "ECDSA" : m[1] === "EdDSA" ? "Ed25519" : "RSA signature"), detail: (m) => joseHash(m[1]) },
   { id: "jose-key-encryption", langs: ["js", "python", "java", "go"], pattern: /['"`](RSA-OAEP(?:-256|-384|-512)?|RSA1_5|ECDH-ES(?:\+A(?:128|192|256)KW)?)['"`]/, algorithm: (m) => (m[1].startsWith("ECDH") ? "ECDH" : "RSA encryption") },
@@ -245,6 +301,9 @@ export const CRYPTO_RULES: CryptoRule[] = [
   { id: "java-weak-key", langs: ["java"], needs: [".getInstance"], pattern: /\b(?:SecretKeyFactory|KeyGenerator)\.getInstance\s*\(\s*"(DESede|DES|RC4|ARCFOUR)"/, algorithm: (m) => hashOrCipher(m[1]) },
   { id: "java-keysize", langs: ["java"], pattern: /\.initialize\s*\(\s*(\d{3,4})\s*(?:\)|,(?!\s*\d))/, algorithm: (m) => (Number(m[1]) < 2048 && Number(m[1]) >= 512 ? "RSA" : null), keySize: /\.initialize\s*\(\s*(\d{3,4})/ },
 
+  { id: "old-dh-group", langs: ["js", "python", "go", "java", "config"], needs: ["modp1024s160", "modp2048s2", "dh_1024_160", "dh_2048_2", "DHGroup2", "PFS2", "dh_group_numbers", "dh2", "pfs", "dhgrp", "dh-group"], pattern: OLD_DH, algorithm: choosesOldDh },
+  { id: "old-dh-group-cisco", langs: ["config"], needs: ["group"], pattern: CISCO_GROUP, algorithm: inCiscoPolicy },
+
   // ---------- JSON Web Keys, JOSE and JWT settings in data and config ----------
   // A JWKS or a single JWK as JSON: in a .json file, a config file, or a string in code.
   { id: "jwk-kty", langs: CODE_AND_CONFIG, pattern: /["']kty["']\s*:\s*["'](RSA|EC|OKP)["']/, algorithm: (m) => jwkAlgorithm(m[1], m.input ?? ""), detail: (m) => ({ curve: curveIn(m.input?.match(/["']crv["']\s*:\s*["']([^"']+)["']/)?.[1] ?? "") }) },
@@ -263,8 +322,24 @@ export const CRYPTO_RULES: CryptoRule[] = [
   { id: "eth-go", langs: ["go"], pattern: /\bcrypto\.(?:Sign|Ecrecover|SigToPub|VerifySignature|HexToECDSA|GenerateKey)\s*\(/, algorithm: (m) => (/crypto\.GenerateKey/.test(m[0]) && !/ethereum|secp256k1/i.test(m.input ?? "") ? null : "ECDSA"), detail: () => ETH },
   { id: "secp256k1-lib", langs: ["js", "python", "go", "java"], pattern: /\bsecp256k1\.(?:sign|verify|ecdsaSign|ecdsaVerify|ecdsaRecover|getPublicKey|recoverPublicKey|publicKeyCreate|schnorr)\b|\bec\.SECP256K1\s*\(|\bcoincurve\.PrivateKey\s*\(|\bSECP256k1\b|\bbtcec\.(?:NewPrivateKey|PrivKeyFromBytes|ParsePubKey)\s*\(/, algorithm: "ECDSA", detail: () => ETH },
 
+  // ---------- Pairing-based curves, on the agencies' list of December 30, 2026 to replace at once ----------
+  { id: "pairing-curve", langs: CODE_AND_CONFIG, pattern: PAIRING, algorithm: "Pairing-based curve" },
+  // Libraries whose calls don't name the curve. SM9 is built on pairings throughout, and blst does BLS12-381 only.
+  { id: "pairing-library", langs: ["js", "python", "go", "java"], needs: ["sm9.", "blst.", "SM9"], pattern: /\bsm9\.(?:Generate|Sign|Verify|Encrypt|Decrypt|Wrap|Unwrap|Encapsulate|Decapsulate)\w*\s*\(|\bblst\.(?:SecretKey|P[12](?:_Affine|Affine|Aggregate)?|Pairing|KeyGen)\b|\bnew\s+SM9(?:Signer|Engine|KeyPairGenerator)\s*\(/, algorithm: "Pairing-based curve" },
+  // Python's py_ecc names its curve on the import line, so the calls count only in a file that has one.
+  { id: "pairing-py-ecc", langs: ["python"], needs: ["pairing", ".Sign", "Verify", "SkToPk", ".Aggregate"], pattern: /(?<!\w)(?:pairing|G2(?:ProofOfPossession|Basic|MessageAugmentation)\.(?:Sign|Verify|SkToPk|Aggregate|AggregateVerify|FastAggregateVerify)|bls\w*\.(?:Sign|Verify|SkToPk|AggregateVerify|FastAggregateVerify))\s*\(/, algorithm: (_, at) => (at?.lines.some((l) => /^\s*(?:from|import)\s+py_ecc\b/.test(l)) ? "Pairing-based curve" : null) },
+
+  // ---------- SIKE and SIDH, post-quantum methods broken in 2022 ----------
+  { id: "sike-name", langs: CODE_AND_CONFIG, pattern: SIKE_NAME, algorithm: sikeKind },
+  { id: "sike-java", langs: ["java"], pattern: /\bSIKE(?:Parameter(?:s|Spec)|KeyPairGenerator|KeyGenerationParameters|KEM(?:Generator|Extractor)|PublicKey|PrivateKey|KeyGenParameterSpec)\b|\bgetInstance\s*\(\s*"SIKE"/, needs: ["SIKE"], algorithm: "SIKE" },
+  // Import lines aren't findings for any method, so these are the calls the two libraries are used through.
+  { id: "sike-go", langs: ["go"], pattern: /\bsidh\.New(?:Sike(?:434|503|751)|PrivateKey|PublicKey)\s*\(/, needs: ["sidh."], algorithm: "SIKE" },
+  { id: "sike-js", langs: ["js"], pattern: /\bsidh\.(?:keyPair|encrypt|decrypt)\s*\(/, needs: ["sidh."], algorithm: "SIKE" },
+
   // ---------- Config, keys, certificates (any file) ----------
   { id: "ssh-public-key", langs: ["any"], pattern: /\b(ssh-rsa|ssh-dss|ecdsa-sha2-nistp\d+|ssh-ed25519) (AAAA[0-9A-Za-z+/]{20,}={0,2})/, algorithm: (m) => ({ "ssh-rsa": "RSA signature", "ssh-dss": "DSA", "ssh-ed25519": "Ed25519" } as Record<string, string>)[m[1]] ?? "ECDSA", detail: (m) => sshKeyDetail(m[1], m[2]) },
+  // DSA as a host or sign-in key in SSH's own settings. A list that starts with "-" takes methods away.
+  { id: "ssh-dsa-setting", langs: ["any"], needs: ["ssh-dss"], pattern: /^\s*(?:HostKeyAlgorithms|PubkeyAccepted(?:Algorithms|KeyTypes)|HostbasedAccepted(?:Algorithms|KeyTypes)|CASignatureAlgorithms)[\s=]+(?!-)\S*\bssh-dss\b/i, algorithm: "DSA" },
 ];
 
 export function langFor(path: string): Lang | null {
@@ -274,6 +349,6 @@ export function langFor(path: string): Lang | null {
   if (/\.go$/.test(p)) return "go";
   if (/\.(java|kt|kts|scala)$/.test(p)) return "java";
   if (/(\.conf|\.cfg|\.ini|\.ya?ml|\.toml|\.tf|\.json|\.env|nginx[^/]*|httpd[^/]*|dockerfile[^/]*|containerfile[^/]*|\.hcl|\.tfvars|\.template|\.properties)$/.test(p)) return "config";
-  if (/\.(pem|key|crt|cer|pub|txt|sh|md)$/.test(p) || /(^|\/)(authorized_keys|known_hosts|id_[a-z0-9]+)$/.test(p)) return "any";
+  if (/\.(pem|key|crt|cer|pub|txt|sh|md)$/.test(p) || /(^|\/)(authorized_keys|known_hosts|id_[a-z0-9]+|sshd?_config)$/.test(p) || /(^|\/)sshd?_config\.d\/[^/]+$/.test(p)) return "any";
   return null;
 }

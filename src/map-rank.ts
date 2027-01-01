@@ -2,7 +2,10 @@
 // Copyright 2026 Hard Keel (https://hardkeel.com)
 // Ranks every finding by what breaks first, and turns code findings into map findings.
 
+import { CERT_STOPGAP, lastYear } from "./deadlines.ts";
 import type { Finding } from "./types.ts";
+import type { PqcSignal } from "./pqc.ts";
+import { partOf } from "./score.ts";
 import type { MapFinding, Rating, Tier } from "./map-types.ts";
 
 export function tierOf(f: MapFinding): Tier {
@@ -24,17 +27,19 @@ export function ratingOf(f: MapFinding, tier = tierOf(f)): Rating {
   return f.internetFacing || f.longLived || recordable(f) ? "medium" : "low";
 }
 
-/** What breaks first: tier, then rating, then internet-facing and long-lived ahead of the rest, then severity. */
+/** What breaks first: tier, then rating, then NIST's earlier date, then internet-facing and long-lived ahead of the rest, then severity. */
 export function rank(findings: MapFinding[]): MapFinding[] {
   return findings
     .map((f) => {
       const tier = tierOf(f);
-      return { ...f, tier, rating: ratingOf(f, tier) };
+      const small = /-cert-quantum$/.test(f.ruleId) && lastYear(f) === 2027 && !f.fix.includes(CERT_STOPGAP);
+      return { ...f, ...(small ? { fix: `${f.fix} ${CERT_STOPGAP}` } : {}), tier, rating: ratingOf(f, tier) };
     })
     .sort(
       (a, b) =>
         a.tier - b.tier ||
         RATE[a.rating] - RATE[b.rating] ||
+        (a.tier === 1 ? 0 : lastYear(a) - lastYear(b)) ||
         Number(b.internetFacing) - Number(a.internetFacing) ||
         Number(!!b.longLived) - Number(!!a.longLived) ||
         SEV[a.severity] - SEV[b.severity] ||
@@ -43,7 +48,8 @@ export function rank(findings: MapFinding[]): MapFinding[] {
     );
 }
 
-export function fromCodeFinding(f: Finding): MapFinding {
+export function fromCodeFinding(f: Finding, pqc: PqcSignal[] = []): MapFinding {
+  const use = f.primitive === "signature" ? "signature" : "key-establishment";
   return {
     area: "code",
     target: `${f.file}:${f.line}`,
@@ -56,6 +62,9 @@ export function fromCodeFinding(f: Finding): MapFinding {
     fix: f.fix,
     internetFacing: false,
     keySize: f.keySize,
+    ...(f.curve ? { curve: f.curve } : {}),
+    ...(f.primitive === "signature" ? { part: partOf(f) } : {}),
+    ...(f.risk === "quantum-vulnerable" && pqc.some((p) => p.use === use && p.file === f.file) ? { paired: true } : {}),
   };
 }
 
@@ -72,6 +81,9 @@ export function toFinding(f: MapFinding): Finding {
     file: f.target,
     line: 0,
     snippet: "",
+    ...(f.curve ? { curve: f.curve } : {}),
+    ...(f.part ? { part: f.part } : {}),
+    ...(f.paired ? { paired: true } : {}),
     fix: f.fix,
     keySize: f.keySize,
   };
